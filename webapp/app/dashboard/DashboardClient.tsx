@@ -274,6 +274,14 @@ export default function DashboardClient({
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [showAdvancedPolicy, setShowAdvancedPolicy] = useState(false);
 
+  // Account & Security state
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [pwMsg, setPwMsg] = useState("");
+  const [delPw, setDelPw] = useState("");
+  const [delMsg, setDelMsg] = useState("");
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
   const viewParam = isPartnerView && selectedMonitoredUserId ? `?viewUser=${selectedMonitoredUserId}` : "";
 
   const loadReports = useCallback(async () => {
@@ -678,6 +686,40 @@ export default function DashboardClient({
     }
   }
 
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwMsg("");
+    const res = await fetch("/api/auth/change-password", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword: curPw, newPassword: newPw }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setCurPw("");
+      setNewPw("");
+      setPwMsg("Password updated successfully.");
+    } else {
+      setPwMsg(`Error: ${d.error || "Could not change password"}`);
+    }
+  }
+
+  async function handleDeleteAccount(e: React.FormEvent) {
+    e.preventDefault();
+    setDelMsg("");
+    const res = await fetch("/api/auth/delete-account", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: delPw }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      router.push("/");
+    } else {
+      setDelMsg(`Error: ${d.error || "Could not delete account"}`);
+    }
+  }
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
@@ -705,7 +747,11 @@ export default function DashboardClient({
             gap: 12,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div
+            onClick={() => router.push("/")}
+            title="View Temperance Home Page"
+            style={{ display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}
+          >
             <TemperanceLogo size={32} />
             <div>
               <div style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>
@@ -748,6 +794,9 @@ export default function DashboardClient({
                 Switch to {isPartnerView ? "Personal View" : "Partner View"}
               </button>
             )}
+            <button onClick={() => router.push("/")} style={headerBtn}>
+              Home
+            </button>
             <button onClick={() => router.push("/download")} style={headerBtn}>
               Download Logger
             </button>
@@ -2413,6 +2462,90 @@ export default function DashboardClient({
                     .join(", ")}
                 </div>
               )}
+            </div>
+
+            {/* Account & Security */}
+            <div style={cardStyle}>
+              <h2 style={{ marginTop: 0, fontWeight: 400 }}>Account &amp; Security</h2>
+              <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
+                Signed in as <strong>{user.email}</strong>. Update your password or permanently
+                delete your account and all stored data.
+              </p>
+
+              <form onSubmit={handleChangePassword} style={{ maxWidth: 460, marginBottom: 22 }}>
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>Change Password</div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <input
+                    type="password"
+                    value={curPw}
+                    onChange={(e) => setCurPw(e.target.value)}
+                    placeholder="Current password"
+                    required
+                    style={inputStyle}
+                  />
+                  <input
+                    type="password"
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    placeholder="New password (at least 8 characters)"
+                    required
+                    minLength={8}
+                    style={inputStyle}
+                  />
+                  <div>
+                    <button type="submit" style={primaryBtnStyle}>
+                      Update Password
+                    </button>
+                  </div>
+                </div>
+                {pwMsg && (
+                  <p style={{ marginTop: 8, fontSize: "0.9em", color: pwMsg.startsWith("Error:") ? "#b91c1c" : "#166534" }}>
+                    {pwMsg}
+                  </p>
+                )}
+              </form>
+
+              <div style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}>
+                <div style={{ fontWeight: 600, color: "#b91c1c", marginBottom: 6 }}>Delete Account</div>
+                <p style={{ margin: "0 0 10px", fontSize: "0.9em", color: "var(--text-muted)" }}>
+                  Permanently removes your account, linked devices, daily reports, and settings.
+                  Your accountability partner will be notified.
+                </p>
+                {!showDeleteConfirm ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteConfirm(true)}
+                    style={{ ...subtleBtnStyle, borderColor: "#b91c1c", color: "#b91c1c" }}
+                  >
+                    Delete My Account…
+                  </button>
+                ) : (
+                  <form onSubmit={handleDeleteAccount} style={{ display: "flex", gap: 10, flexWrap: "wrap", maxWidth: 480 }}>
+                    <input
+                      type="password"
+                      value={delPw}
+                      onChange={(e) => setDelPw(e.target.value)}
+                      placeholder="Confirm password to delete"
+                      required
+                      style={{ ...inputStyle, flex: 1, minWidth: 200 }}
+                    />
+                    <button
+                      type="submit"
+                      style={{ ...primaryBtnStyle, background: "#b91c1c", color: "#fff" }}
+                    >
+                      Confirm Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setShowDeleteConfirm(false); setDelPw(""); setDelMsg(""); }}
+                      style={subtleBtnStyle}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+                {delMsg && <p style={{ marginTop: 8, fontSize: "0.9em", color: "#b91c1c" }}>{delMsg}</p>}
+              </div>
             </div>
           </div>
         )}

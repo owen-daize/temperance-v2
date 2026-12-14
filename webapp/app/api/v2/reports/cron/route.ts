@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 import { queryAll, execute } from "@/lib/db";
 import { generateDailyReportForUser } from "@/lib/ai-review";
 import { dispatchDailyReportNotifications } from "@/lib/notify";

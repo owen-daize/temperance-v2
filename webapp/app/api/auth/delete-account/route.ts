@@ -80,6 +80,16 @@ export async function DELETE(req: NextRequest) {
     await execute(`DELETE FROM whitelist_sync WHERE device_id IN ${deviceSubquery}`, [user.id]);
     await execute(`DELETE FROM ai_app_classifications WHERE device_id IN ${deviceSubquery}`, [user.id]);
 
+    // Temperance v2 tables
+    await execute("DELETE FROM report_item_notes WHERE author_id = ?", [user.id]);
+    await execute("DELETE FROM activity_events WHERE user_id = ?", [user.id]);
+    await execute("DELETE FROM daily_reports WHERE user_id = ?", [user.id]);
+    await execute("DELETE FROM ai_context_rules WHERE user_id = ? OR created_by = ?", [user.id, user.id]);
+    await execute("DELETE FROM ai_user_settings WHERE user_id = ?", [user.id]);
+    await execute("DELETE FROM onboarding_audits WHERE user_id = ?", [user.id]);
+    await execute("DELETE FROM app_exemptions WHERE user_id = ? OR created_by = ?", [user.id, user.id]);
+    await execute("DELETE FROM partner_links WHERE user_id = ? OR partner_id = ?", [user.id, user.id]);
+
     // User-keyed tables
     await execute("DELETE FROM synced_settings WHERE user_id = ?", [user.id]);
     await execute("DELETE FROM daily_scores WHERE user_id = ?", [user.id]);

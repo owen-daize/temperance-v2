@@ -1,6 +1,5 @@
-import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
-import { TemperanceLogo } from "@/components/TemperanceLogo";
+import { SiteHeader, SiteFooter } from "@/components/SiteChrome";
 
 export const dynamic = "force-dynamic";
 
@@ -11,58 +10,10 @@ export default async function DownloadPage() {
   const user = await getCurrentUser();
 
   return (
-    <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
-      {/* Header */}
-      <header
-        style={{
-          background: "var(--header-bg)",
-          color: "white",
-          padding: "16px 28px",
-          borderBottom: "1px solid rgba(201,168,76,0.25)",
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 920,
-            margin: "0 auto",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 12,
-          }}
-        >
-          <Link
-            href={user ? "/dashboard" : "/home"}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              color: "#fff",
-              textDecoration: "none",
-            }}
-          >
-            <TemperanceLogo size={30} />
-            <span style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>
-              Temperance
-            </span>
-          </Link>
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--bg)" }}>
+      <SiteHeader isLoggedIn={Boolean(user)} />
 
-          <div style={{ display: "flex", gap: 10 }}>
-            {user ? (
-              <Link href="/dashboard" style={navBtn}>
-                &larr; Back to Dashboard
-              </Link>
-            ) : (
-              <Link href="/login" style={navBtn}>
-                Sign In
-              </Link>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main style={{ maxWidth: 920, margin: "0 auto", padding: "40px 24px 72px" }}>
+      <main style={{ flex: 1, maxWidth: 920, width: "100%", margin: "0 auto", padding: "40px 24px 72px" }}>
         <div style={{ textAlign: "center", marginBottom: 36 }}>
           <h1 style={{ fontSize: "2.2em", margin: "0 0 10px", fontWeight: 400 }}>
             Download Temperance v2 Loggers
@@ -179,6 +130,7 @@ sudo bash desktop/install_linux.sh`}
           </p>
         </section>
       </main>
+      <SiteFooter />
     </div>
   );
 }

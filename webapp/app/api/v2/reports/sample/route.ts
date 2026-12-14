@@ -71,6 +71,13 @@ export async function POST(req: NextRequest) {
       : "moderate";
     const useManaged = body?.use_managed === true;
     const sendEmail = body?.send_email !== false;
+    const modelOverride =
+      typeof body?.model_override === "string" && body.model_override.trim()
+        ? body.model_override.trim().slice(0, 80)
+        : undefined;
+    const thinkingLevel = ["low", "medium", "high", "xhigh"].includes(body?.thinking_level)
+      ? (body.thinking_level as "low" | "medium" | "high" | "xhigh")
+      : undefined;
 
     const settings = await getAiUserSettings(targetUserId);
     const effectiveSettings = useManaged
@@ -168,7 +175,10 @@ export async function POST(req: NextRequest) {
     const systemPrompt = buildDailyReviewSystemPrompt(strictness, rules);
 
     const t0 = Date.now();
-    const aiRes = await callReasoningModel(effectiveSettings, systemPrompt, digestText);
+    const aiRes = await callReasoningModel(effectiveSettings, systemPrompt, digestText, {
+      modelOverride,
+      thinkingLevel,
+    });
     const elapsedMs = Date.now() - t0;
 
     if (aiRes.error) {

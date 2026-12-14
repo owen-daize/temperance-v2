@@ -1,8 +1,27 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Temperance",
-  description: "Daily AI accountability and activity review for Linux, Windows, and Android",
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "https://temperance-app.vercel.app"),
+  title: {
+    default: "Temperance — Daily AI Accountability",
+    template: "%s | Temperance",
+  },
+  description:
+    "Quiet daily activity logging across Linux, Windows, and Android with one high-reasoning daily AI accountability review shared with your partner.",
+  openGraph: {
+    title: "Temperance — Real Accountability, Without the False Alarms",
+    description:
+      "Lightweight cross-device logging paired with one thoughtful daily AI review. Zero screenshots uploaded, AES-256 encrypted, MIT open-source.",
+    type: "website",
+    images: [{ url: "/icon-512.png", width: 512, height: 512, alt: "Temperance" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "Temperance — Daily AI Accountability",
+    description:
+      "Calm, context-aware daily accountability for Linux, Windows, and Android.",
+    images: ["/icon-512.png"],
+  },
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },

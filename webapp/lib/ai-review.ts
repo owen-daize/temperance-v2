@@ -836,10 +836,13 @@ export interface AiCallResult {
   error?: string;
 }
 
+export type GeminiThinkingLevel = "low" | "medium" | "high" | "xhigh";
+
 export async function callReasoningModel(
   settings: AiUserSettings,
   systemPrompt: string,
-  userContent: string
+  userContent: string,
+  opts?: { modelOverride?: string; thinkingLevel?: GeminiThinkingLevel }
 ): Promise<AiCallResult> {
   const serverGeminiKey = process.env.AI_PROVIDER_KEY || "";
 
@@ -848,7 +851,7 @@ export async function callReasoningModel(
     if (!serverGeminiKey) {
       return {
         text: "",
-        model: DEFAULT_GEMINI_MODEL,
+        model: opts?.modelOverride || DEFAULT_GEMINI_MODEL,
         provider: "gemini",
         tier_used: "managed",
         error: "Server managed AI key (AI_PROVIDER_KEY) is not configured.",
@@ -856,11 +859,12 @@ export async function callReasoningModel(
     }
     return callGeminiWithFallback(
       serverGeminiKey,
-      DEFAULT_GEMINI_MODEL,
+      opts?.modelOverride || DEFAULT_GEMINI_MODEL,
       systemPrompt,
       userContent,
       settings.enable_web_grounding,
-      "managed"
+      "managed",
+      opts?.thinkingLevel
     );
   }
 
@@ -954,7 +958,8 @@ async function callGeminiWithFallback(
   systemPrompt: string,
   userContent: string,
   enableGrounding: boolean,
-  tierUsed: AiTier
+  tierUsed: AiTier,
+  thinkingLevel?: GeminiThinkingLevel
 ): Promise<AiCallResult> {
   const first = await callGeminiOnce(
     apiKey,
@@ -962,7 +967,8 @@ async function callGeminiWithFallback(
     systemPrompt,
     userContent,
     enableGrounding,
-    tierUsed
+    tierUsed,
+    thinkingLevel
   );
   if (!first.error) return first;
 
@@ -992,18 +998,24 @@ async function callGeminiOnce(
   systemPrompt: string,
   userContent: string,
   enableGrounding: boolean,
-  tierUsed: AiTier
+  tierUsed: AiTier,
+  thinkingLevel?: GeminiThinkingLevel
 ): Promise<AiCallResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+  const generationConfig: Record<string, any> = {
+    temperature: 0.2,
+  };
+  if (thinkingLevel && model.startsWith("gemini-4")) {
+    generationConfig.thinkingConfig = { thinkingLevel };
+  }
+
   const payload: any = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents: [{ role: "user", parts: [{ text: userContent }] }],
-    generationConfig: {
-      temperature: 0.2,
-    },
+    generationConfig,
     safetySettings: [
       { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
       { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
