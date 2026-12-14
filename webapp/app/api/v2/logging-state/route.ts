@@ -24,6 +24,14 @@ import { dispatchImmediatePartnerAlert } from "@/lib/notify";
  */
 export async function POST(req: NextRequest) {
   try {
+    // Authenticate BEFORE inspecting body fields
+    const apiKey = apiKeyFromRequest(req);
+    const devAuth = await deviceFromApiKey(apiKey);
+    const sessionUser = devAuth ? null : await getCurrentUser();
+    if (!devAuth && !sessionUser) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await req.json();
     const action = String(body?.action || "");
     const reason = typeof body?.reason === "string" ? body.reason.slice(0, 400) : "";
@@ -35,20 +43,14 @@ export async function POST(req: NextRequest) {
     let deviceId: number;
     let userId: number;
 
-    const apiKey = apiKeyFromRequest(req);
-    const devAuth = await deviceFromApiKey(apiKey);
     if (devAuth) {
       deviceId = devAuth.id;
       userId = devAuth.user_id;
     } else {
-      const user = await getCurrentUser();
-      if (!user) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
       const reqDeviceId = Number(body?.device_id || 0);
       const owned = await queryOne(
         "SELECT id, user_id FROM devices WHERE id = ? AND user_id = ?",
-        [reqDeviceId, user.id]
+        [reqDeviceId, sessionUser!.id]
       );
       if (!owned) {
         return NextResponse.json({ error: "Device not found" }, { status: 404 });
