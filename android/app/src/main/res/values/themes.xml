@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base theme routed to Compose; the actual Material3 theme is
+         defined in ui/theme/Theme.kt so we keep the color palette under
+         Kotlin control (easier to match the desktop GUI palette). -->
+    <style name="Theme.Temperance" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#1a1a2e</item>
+        <item name="android:navigationBarColor">#1a1a2e</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

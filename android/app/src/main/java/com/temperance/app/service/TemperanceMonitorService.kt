@@ -1,0 +1,178 @@
+package com.temperance.app.service
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.temperance.app.R
+import com.temperance.app.TemperanceApplication
+import com.temperance.app.data.ConfigRepository
+import com.temperance.app.data.WebSyncClient
+import com.temperance.app.ui.MainActivity
+import com.temperance.app.v2.DailyActivityLogger
+import com.temperance.shared.update.AppUpdater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+
+/**
+ * Temperance v2 — Lightweight Foreground Daily Activity Logger Service (Android).
+ *
+ * Replaces real-time AI blocking, keyword scans, and block overlays with:
+ *   1. Passive collection of Accessibility snapshots (visible text + browser URL bars).
+ *   2. On-device ML Kit OCR extraction on sparse/opaque media screens (zero images uploaded).
+ *   3. Periodic batch upload every 5 minutes to `POST /api/v2/ingest`.
+ *   4. Integrity monitoring (accessibility disconnect detection + voluntary user stop alerts).
+ */
+class TemperanceMonitorService : LifecycleService() {
+
+    private lateinit var config: ConfigRepository
+    private lateinit var webSync: WebSyncClient
+    private lateinit var logger: DailyActivityLogger
+    private lateinit var appUpdater: AppUpdater
+
+    override fun onCreate() {
+        super.onCreate()
+        val app = TemperanceApplication.instance
+        config = app.config
+        webSync = WebSyncClient(config)
+        logger = DailyActivityLogger(webSync)
+        currentLogger = logger
+        appUpdater = AppUpdater(applicationContext, "temperance") { config.webSyncToken }
+
+        startForegroundNotification()
+        startPassiveLoggingPipeline()
+        startSyncLoop()
+        startIntegrityWatchLoop()
+        startUpdateCheckLoop()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (currentLogger === logger) {
+            currentLogger = null
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent): IBinder? {
+        super.onBind(intent)
+        return null
+    }
+
+    private fun startForegroundNotification() {
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n: Notification = NotificationCompat.Builder(this, TemperanceApplication.CHANNEL_MONITOR)
+            .setContentTitle(getString(R.string.monitor_service_notification_title))
+            .setContentText("Temperance v2 daily logging active")
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setContentIntent(openApp)
+            .build()
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    n,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, n)
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Failed to start foreground service: ${e.message}")
+            stopSelf()
+        }
+    }
+
+    @OptIn(FlowPreview::class)
+    private fun startPassiveLoggingPipeline() {
+        TemperanceAccessibilityService.events
+            .debounce(1200)
+            .onEach { snap ->
+                logger.recordAccessibilitySnapshot(snap)
+            }
+            .launchIn(lifecycleScope)
+    }
+
+    private fun startSyncLoop() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            while (true) {
+                delay(SYNC_INTERVAL_MS)
+                try {
+                    logger.flushToServer()
+                } catch (e: Exception) {
+                    Log.w(TAG, "v2 sync flush failed", e)
+                }
+            }
+        }
+    }
+
+    private fun startIntegrityWatchLoop() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            var alertedMissingA11y = false
+            // Give Android 45s after boot/start for accessibility service to bind
+            delay(45_000L)
+            while (true) {
+                val connected = TemperanceAccessibilityService.current != null
+                if (!connected && !logger.isStoppedByUser && !alertedMissingA11y) {
+                    alertedMissingA11y = true
+                    webSync.reportLoggingState(
+                        "tamper_alert",
+                        "Temperance Accessibility Service is disconnected on Android — screen activity cannot be logged until re-enabled.",
+                    )
+                } else if (connected) {
+                    alertedMissingA11y = false
+                }
+                delay(60_000L)
+            }
+        }
+    }
+
+    private fun startUpdateCheckLoop() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            while (true) {
+                try {
+                    if (appUpdater.shouldCheck()) {
+                        appUpdater.checkAndUpdate()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Update check failed", e)
+                }
+                delay(UPDATE_CHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "TemperanceMonitorV2"
+        private const val NOTIFICATION_ID = 1001
+        private const val SYNC_INTERVAL_MS = 5 * 60 * 1000L // 5 minutes
+        private const val UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000L // 4 hours
+
+        @Volatile
+        var currentLogger: DailyActivityLogger? = null
+            private set
+    }
+}

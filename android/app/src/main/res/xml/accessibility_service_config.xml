@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Temperance Accessibility Service configuration.
+  Replaces the browser extension's DOM scraping on desktop.
+
+  typeWindowStateChanged   — detect new app/page (for URL + app-name signal)
+  typeWindowContentChanged — re-scan when content updates within an app
+  typeViewTextChanged      — typing detection (search boxes, chat)
+
+  packageNames is omitted → we listen to all apps. Filtering happens in
+  code (system UI, launcher, and our own package are ignored).
+
+  flagRequestFilterKeyEvents / flagReportViewIds give us URLs from Chrome,
+  Firefox, Brave, etc.
+
+  canRetrieveWindowContent is required to actually read visible text.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeViewTextChanged|typeViewClicked"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:canPerformGestures="false"
+    android:canRequestFilterKeyEvents="false"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="300"
+    android:settingsActivity="com.temperance.app.ui.MainActivity" />

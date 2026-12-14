@@ -1,0 +1,204 @@
+import { NextRequest, NextResponse } from "next/server";
+export const dynamic = "force-dynamic";
+import { getCurrentUser, getMonitoredUsers } from "@/lib/auth";
+import { queryAll, queryOne, execute } from "@/lib/db";
+import { encrypt } from "@/lib/crypto";
+import {
+  getAiUserSettings,
+  STRICTNESS_DESCRIPTIONS,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_OPENAI_MODEL,
+} from "@/lib/ai-review";
+import { dispatchImmediatePartnerAlert } from "@/lib/notify";
+
+const STRICTNESS_RANK: Record<string, number> = {
+  loose: 1,
+  moderate: 2,
+  strict: 3,
+};
+
+async function resolveTargetUser(user: { id: number; role: string }, viewUser?: number | null) {
+  if (user.role !== "partner") return { targetUserId: user.id, isPartner: false };
+  const monitored = await getMonitoredUsers(user.id);
+  const legacy = await queryAll("SELECT id, email FROM users WHERE partner_id = ?", [user.id]);
+  for (const r of legacy) {
+    const id = Number(r.id);
+    if (!monitored.some((m) => m.id === id)) monitored.push({ id, email: String(r.email) });
+  }
+  if (monitored.length === 0) return { targetUserId: 0, isPartner: true };
+  const target = viewUser && monitored.some((m) => m.id === viewUser) ? viewUser : monitored[0].id;
+  return { targetUserId: target, isPartner: true };
+}
+
+/**
+ * GET /api/v2/policy?viewUser=<id>
+ * Returns strictness level, schedule, and Dual-Tier AI config (never returns plaintext API key!).
+ */
+export async function GET(req: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+    const { searchParams } = new URL(req.url);
+    const viewUser = searchParams.get("viewUser") ? Number(searchParams.get("viewUser")) : null;
+    const { targetUserId } = await resolveTargetUser(user, viewUser);
+    if (!targetUserId) {
+      return NextResponse.json({ settings: null });
+    }
+
+    const s = await getAiUserSettings(targetUserId);
+
+    return NextResponse.json({
+      settings: {
+        strictness_level: s.strictness_level,
+        ai_tier: s.ai_tier,
+        byok_provider: s.byok_provider,
+        byok_model: s.byok_model || "",
+        has_byok_api_key: Boolean(s.byok_api_key),
+        managed_fallback_enabled: s.managed_fallback_enabled,
+        enable_web_grounding: s.enable_web_grounding,
+        report_hour: s.report_hour,
+        timezone: s.timezone,
+        server_managed_available: Boolean(process.env.AI_PROVIDER_KEY),
+      },
+      defaults: {
+        gemini: DEFAULT_GEMINI_MODEL,
+        anthropic: DEFAULT_ANTHROPIC_MODEL,
+        openai: DEFAULT_OPENAI_MODEL,
+      },
+      rubrics: STRICTNESS_DESCRIPTIONS,
+    });
+  } catch (err: any) {
+    console.error("GET /api/v2/policy error:", err);
+    return NextResponse.json({ error: err?.message || "Failed" }, { status: 500 });
+  }
+}
+
+/**
+ * PUT /api/v2/policy
+ * Updates the user's strictness tier, AI tier (Free BYOK vs Managed Gemini),
+ * BYOK key/provider/model, web grounding, and report time/timezone.
+ *
+ * If the user LOWERS strictness (e.g. strict -> moderate or moderate -> loose),
+ * immediately notifies their accountability partner.
+ */
+export async function PUT(req: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+    const body = await req.json();
+    const existing = await getAiUserSettings(user.id);
+
+    const strictness = ["strict", "moderate", "loose"].includes(body?.strictness_level)
+      ? body.strictness_level
+      : existing.strictness_level;
+    const aiTier = ["byok", "managed"].includes(body?.ai_tier)
+      ? body.ai_tier
+      : existing.ai_tier;
+    const byokProvider = ["gemini", "anthropic", "openai"].includes(body?.byok_provider)
+      ? body.byok_provider
+      : existing.byok_provider;
+    const byokModel =
+      typeof body?.byok_model === "string"
+        ? body.byok_model.trim().slice(0, 100) || null
+        : existing.byok_model;
+
+    // Only overwrite stored API key if caller explicitly sends a new one (or clears it)
+    let encryptedKey: string | null = existing.byok_api_key
+      ? encrypt(existing.byok_api_key)
+      : null;
+    if (typeof body?.byok_api_key === "string") {
+      const trimmed = body.byok_api_key.trim();
+      if (trimmed.length > 0) {
+        encryptedKey = encrypt(trimmed);
+      } else if (body?.clear_byok_key === true) {
+        encryptedKey = null;
+      }
+    }
+
+    const managedFallback =
+      typeof body?.managed_fallback_enabled === "boolean"
+        ? body.managed_fallback_enabled
+          ? 1
+          : 0
+        : existing.managed_fallback_enabled
+        ? 1
+        : 0;
+    const enableGrounding =
+      typeof body?.enable_web_grounding === "boolean"
+        ? body.enable_web_grounding
+          ? 1
+          : 0
+        : existing.enable_web_grounding
+        ? 1
+        : 0;
+    const reportHour =
+      typeof body?.report_hour === "number" && body.report_hour >= 0 && body.report_hour <= 23
+        ? Math.floor(body.report_hour)
+        : existing.report_hour;
+    const timezone =
+      typeof body?.timezone === "string" && body.timezone.trim().length > 0
+        ? body.timezone.trim().slice(0, 64)
+        : existing.timezone;
+
+    const now = new Date().toISOString();
+
+    await execute(
+      `INSERT INTO ai_user_settings (
+         user_id, strictness_level, ai_tier, byok_provider, byok_model, byok_api_key,
+         managed_fallback_enabled, enable_web_grounding, report_hour, timezone, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         strictness_level=excluded.strictness_level,
+         ai_tier=excluded.ai_tier,
+         byok_provider=excluded.byok_provider,
+         byok_model=excluded.byok_model,
+         byok_api_key=excluded.byok_api_key,
+         managed_fallback_enabled=excluded.managed_fallback_enabled,
+         enable_web_grounding=excluded.enable_web_grounding,
+         report_hour=excluded.report_hour,
+         timezone=excluded.timezone,
+         updated_at=excluded.updated_at`,
+      [
+        user.id,
+        strictness,
+        aiTier,
+        byokProvider,
+        byokModel,
+        encryptedKey,
+        managedFallback,
+        enableGrounding,
+        reportHour,
+        timezone,
+        now,
+      ]
+    );
+
+    // Notify partner if strictness changed (especially if lowered!)
+    if (strictness !== existing.strictness_level) {
+      const lowered = STRICTNESS_RANK[strictness] < STRICTNESS_RANK[existing.strictness_level];
+      await dispatchImmediatePartnerAlert(user.id, {
+        subject: lowered
+          ? `${user.email} lowered daily review strictness`
+          : `${user.email} updated daily review strictness`,
+        headline: lowered
+          ? `Strictness Lowered: ${existing.strictness_level} → ${strictness}`
+          : `Strictness Changed: ${existing.strictness_level} → ${strictness}`,
+        detail: `${user.email} changed their Temperance daily AI review strictness from "${existing.strictness_level}" to "${strictness}".`,
+        severity: lowered ? "high" : "info",
+        mandatory: lowered,
+      });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      strictness_level: strictness,
+      ai_tier: aiTier,
+    });
+  } catch (err: any) {
+    console.error("PUT /api/v2/policy error:", err);
+    return NextResponse.json({ error: err?.message || "Failed" }, { status: 500 });
+  }
+}

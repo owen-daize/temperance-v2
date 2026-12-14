@@ -1,0 +1,125 @@
+import { NextRequest, NextResponse } from "next/server";
+import { apiKeyFromRequest, deviceFromApiKey } from "@/lib/auth";
+import { ensureDb, execute } from "@/lib/db";
+import { encrypt } from "@/lib/crypto";
+
+const VALID_EVENT_TYPES = new Set([
+  "page_visit",
+  "search",
+  "app_session",
+  "ocr_snapshot",
+  "system_event",
+  "integrity_event",
+]);
+
+/**
+ * POST /api/v2/ingest
+ *
+ * Lightweight batch ingestion endpoint for Temperance v2 Desktop & Android loggers.
+ * Authenticated via device API key (`x-api-key` or `Authorization: Bearer`).
+ *
+ * Body:
+ *   {
+ *     platform?: "linux" | "windows" | "android",
+ *     client_version?: string,
+ *     events: [{
+ *       timestamp: ISO string,
+ *       event_type: "page_visit" | "search" | "app_session" | "ocr_snapshot" | "system_event" | "integrity_event",
+ *       app_name?: string,
+ *       domain?: string,
+ *       title?: string,
+ *       url?: string,
+ *       snippet?: string,
+ *       duration_sec?: number,
+ *       metadata?: object
+ *     }]
+ *   }
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const apiKey = apiKeyFromRequest(req);
+    const device = await deviceFromApiKey(apiKey);
+    if (!device) {
+      return NextResponse.json({ error: "Invalid or missing device API key" }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const now = new Date().toISOString();
+
+    const platform =
+      typeof body?.platform === "string" && ["linux", "windows", "android"].includes(body.platform)
+        ? body.platform
+        : null;
+    const clientVersion =
+      typeof body?.client_version === "string" ? body.client_version.slice(0, 32) : null;
+
+    // Update device heartbeat + metadata (and mark active on successful ingest)
+    await execute(
+      `UPDATE devices
+       SET last_seen = ?,
+           logging_status = 'active',
+           platform = COALESCE(?, platform),
+           client_version = COALESCE(?, client_version)
+       WHERE id = ?`,
+      [now, platform, clientVersion, device.id]
+    );
+
+    const rawEvents = Array.isArray(body?.events) ? body.events : [];
+    if (rawEvents.length === 0) {
+      return NextResponse.json({ ok: true, ingested: 0 });
+    }
+
+    // Cap batch size per request to prevent abuse
+    const batch = rawEvents.slice(0, 500);
+    const client = await ensureDb();
+
+    const stmts = [];
+    for (const ev of batch) {
+      const eventType = String(ev?.event_type || "");
+      if (!VALID_EVENT_TYPES.has(eventType)) continue;
+
+      const ts = typeof ev?.timestamp === "string" && ev.timestamp ? ev.timestamp : now;
+      const appName = typeof ev?.app_name === "string" ? ev.app_name.slice(0, 120) : null;
+      const domain = typeof ev?.domain === "string" ? ev.domain.slice(0, 200) : null;
+      const title = typeof ev?.title === "string" && ev.title ? encrypt(ev.title.slice(0, 300)) : null;
+      const url = typeof ev?.url === "string" && ev.url ? encrypt(ev.url.slice(0, 600)) : null;
+      const snippet =
+        typeof ev?.snippet === "string" && ev.snippet ? encrypt(ev.snippet.slice(0, 800)) : null;
+      const durationSec = Math.max(0, Math.min(86400, Number(ev?.duration_sec || 0) || 0));
+      const metadata =
+        ev?.metadata && typeof ev.metadata === "object"
+          ? encrypt(JSON.stringify(ev.metadata).slice(0, 1000))
+          : null;
+
+      stmts.push({
+        sql: `INSERT INTO activity_events (
+                user_id, device_id, timestamp, event_type, app_name, domain,
+                title, url, snippet, duration_sec, metadata, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          device.user_id,
+          device.id,
+          ts,
+          eventType,
+          appName,
+          domain,
+          title,
+          url,
+          snippet,
+          durationSec,
+          metadata,
+          now,
+        ],
+      });
+    }
+
+    if (stmts.length > 0) {
+      await client.batch(stmts, "write");
+    }
+
+    return NextResponse.json({ ok: true, ingested: stmts.length });
+  } catch (err: any) {
+    console.error("POST /api/v2/ingest error:", err);
+    return NextResponse.json({ error: err?.message || "Ingest failed" }, { status: 500 });
+  }
+}

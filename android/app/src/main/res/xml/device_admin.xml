@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Device Admin policies.
+
+  Without device-owner status (factory-reset-provisioned only), we can ask
+  for these policies. They let us:
+    - watch-login / force-lock: make the partner-alert response meaningful
+    - disable-keyguard-features: nothing — kept minimal
+    - limit-password / reset-password: not used — would be intrusive
+    - wipe-data: NOT requested (too destructive)
+
+  Critical: the act of activating a Device Admin means the user cannot
+  uninstall the app without first deactivating the admin — which the
+  Temperance UI can challenge-gate. This is the mobile equivalent of the
+  Linux systemd stop-gate.
+-->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android"
+    android:visible="true">
+    <uses-policies>
+        <limit-password />
+        <watch-login />
+        <force-lock />
+        <disable-keyguard-features />
+    </uses-policies>
+</device-admin>

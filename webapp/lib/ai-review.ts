@@ -1,0 +1,1302 @@
+/**
+ * Temperance v2 — Dual-Tier Daily High-Reasoning AI Review & Onboarding Audit Engine.
+ *
+ * Design:
+ *   1. Passive logging throughout the day (zero real-time AI calls).
+ *   2. Once per day, compile all devices' logs into a concise chronological digest.
+ *   3. Call a high-reasoning AI model ONCE per user per day:
+ *        - Free / BYOK tier: user supplies their own Gemini, Anthropic, or OpenAI key.
+ *        - Managed / Paid tier (and optional fallback): uses server AI_PROVIDER_KEY (Gemini).
+ *      Gemini supports optional Google Search grounding so the model can look up
+ *      unfamiliar websites, obscure magazines, movies, or apps on the fly.
+ *   4. Output three distinct flag tiers:
+ *        - high_confidence_flags  (strong evidence of explicit content / clear violation)
+ *        - review_recommended     (gray area / potentially problematic — partner decides)
+ *        - circumvention_notices  (possible legitimate use case, but could bypass logging)
+ *   5. Partner feedback ("Reviewed & Teach AI") is injected into future prompts as
+ *      approved_exception rules, alongside user/partner watch_out rules.
+ */
+
+import { queryAll, queryOne, execute } from "@/lib/db";
+import { encrypt, decrypt } from "@/lib/crypto";
+
+// ── Types ────────────────────────────────────────────────────────────────────
+
+export type StrictnessLevel = "strict" | "moderate" | "loose";
+export type AiTier = "byok" | "managed";
+export type ByokProvider = "gemini" | "anthropic" | "openai";
+export type ReportStatus =
+  | "clean"
+  | "review_recommended"
+  | "integrity_notice"
+  | "high_confidence"
+  | "error";
+
+export interface ActivityEventInput {
+  id?: number;
+  device_id: number;
+  device_name: string;
+  platform: string;
+  timestamp: string;
+  event_type:
+    | "page_visit"
+    | "search"
+    | "app_session"
+    | "ocr_snapshot"
+    | "system_event"
+    | "integrity_event";
+  app_name?: string | null;
+  domain?: string | null;
+  title?: string | null;
+  url?: string | null;
+  snippet?: string | null;
+  duration_sec?: number;
+  metadata?: Record<string, any> | null;
+}
+
+export interface ContextRule {
+  id: number;
+  rule_type: "watch_out" | "approved_exception" | "general_context";
+  title: string;
+  instruction: string;
+  created_by_role: string;
+}
+
+export interface AiUserSettings {
+  user_id: number;
+  strictness_level: StrictnessLevel;
+  ai_tier: AiTier;
+  byok_provider: ByokProvider;
+  byok_model: string | null;
+  byok_api_key: string | null; // decrypted in-memory only
+  managed_fallback_enabled: boolean;
+  enable_web_grounding: boolean;
+  report_hour: number;
+  timezone: string;
+}
+
+export interface HighConfidenceFlag {
+  id: string;
+  timestamp: string;
+  device: string;
+  title: string;
+  category: string;
+  summary: string;
+  evidence: string[];
+}
+
+export interface ReviewRecommendedItem {
+  id: string;
+  timestamp: string;
+  device: string;
+  title: string;
+  summary: string;
+  context_notes: string;
+  suggested_question: string;
+}
+
+export interface CircumventionNotice {
+  id: string;
+  timestamp: string;
+  device: string;
+  title: string;
+  risk_level: "low" | "medium" | "high";
+  legitimate_use_note: string;
+  bypass_risk: string;
+  recommendation: string;
+}
+
+export interface DeviceIntegritySummary {
+  device: string;
+  status: "healthy" | "gaps_detected" | "stopped_by_user" | "tamper_alert";
+  note: string;
+}
+
+export interface DailyReportPayload {
+  overall_status: ReportStatus;
+  executive_summary: string;
+  clean_highlights: string[];
+  high_confidence_flags: HighConfidenceFlag[];
+  review_recommended: ReviewRecommendedItem[];
+  circumvention_notices: CircumventionNotice[];
+  device_integrity_summary: DeviceIntegritySummary[];
+  stats: {
+    total_events: number;
+    devices_active: number;
+    report_date: string;
+  };
+}
+
+export interface OnboardingAuditFinding {
+  id: string;
+  title: string;
+  severity: "high" | "medium" | "low" | "good";
+  category: string;
+  detail: string;
+  recommendation: string;
+}
+
+export interface OnboardingAuditPayload {
+  overall_readiness: "strong" | "needs_attention" | "high_risk";
+  summary: string;
+  findings: OnboardingAuditFinding[];
+}
+
+// ── Default models (2026 lineup, overridable via env vars) ───────────────────
+
+export const DEFAULT_GEMINI_MODEL =
+  process.env.AI_DAILY_REVIEW_MODEL || "gemini-4-hydrogen";
+export const FALLBACK_GEMINI_MODEL =
+  process.env.AI_DAILY_REVIEW_FALLBACK_MODEL || "gemini-3.8-flash";
+export const DEFAULT_ANTHROPIC_MODEL =
+  process.env.AI_ANTHROPIC_MODEL || "claude-sonnet-4-5";
+export const DEFAULT_OPENAI_MODEL =
+  process.env.AI_OPENAI_MODEL || "gpt-4o";
+
+// ── Strictness Rubrics ───────────────────────────────────────────────────────
+
+export const STRICTNESS_DESCRIPTIONS: Record<
+  StrictnessLevel,
+  { label: string; tagline: string; allows: string; flags: string }
+> = {
+  strict: {
+    label: "Strict",
+    tagline: "Very protective — flags almost all sexual/adult subject matter and mature media",
+    allows:
+      "Genuine non-sexual medical or intimate hygiene lookups, accidental brief misclicks immediately closed, and clean everyday work/media.",
+    flags:
+      "Nearly all discussion of sexual topics, suggestive imagery/media, mature/R-rated sexual films or shows, crude/explicit themes, and all explicit content.",
+  },
+  moderate: {
+    label: "Moderate",
+    tagline: "Balanced & contextual — allows legitimate adult news/education, flags explicit or suggestive intent",
+    allows:
+      "Intimate hygiene/medical lookups, legitimate news or criminal reports involving adult subject matter, educational/historical articles, and movies/shows with mild innuendo.",
+    flags:
+      "All explicit nudity, pornography, erotica, sexually explicit movie scenes, intentional suggestive/titillating browsing, and late-night rabbit holes.",
+  },
+  loose: {
+    label: "Loose",
+    tagline: "Focused strictly on explicit nudity, pornography, and erotica",
+    allows:
+      "General mature articles, news, movies/TV without explicit pornography, medical/educational topics, and mainstream social browsing.",
+    flags:
+      "Explicit pornography, explicit nudity, erotica, adult creator/cam platforms, and clear explicit media consumption.",
+  },
+};
+
+const STRICTNESS_RUBRICS: Record<StrictnessLevel, string> = {
+  strict: `STRICTNESS LEVEL: STRICT
+- Flag almost any discussion, reading, or media involving sexual topics, suggestive content, or mature/sexualized entertainment.
+- Movies, TV shows, anime, books, and videos: be very strict — flag titles known for strong sexual content, nudity, frequent innuendo, or sensual/mature themes (keep roughly G/PG).
+- IMPORTANT NUANCE — DO NOT falsely flag clearly benign, non-sexual utility:
+  * Clinical medical or intimate personal hygiene lookups (e.g., searching a health symptom or hygiene product on a medical/pharmacy site and moving on).
+  * Accidental brief visits (a few seconds) that the user immediately navigated away from without further searching.
+- Use "high_confidence_flags" for explicit content or clearly intentional sexual/erotic consumption, and "review_recommended" for borderline mature movies, discussions, or questionable sites.`,
+
+  moderate: `STRICTNESS LEVEL: MODERATE
+- Explicit nudity, pornography, erotica, cam/adult sites, and sexually explicit scenes or media are ALWAYS flagged (high_confidence_flags).
+- Intentional seeking of titillation, suggestive rabbit holes, or sexually suggestive browsing patterns should be flagged (high_confidence_flags or review_recommended depending on certainty).
+- IMPORTANT NUANCE — ALLOW legitimate contextual adult subject matter without flagging (unless it spirals into titillation):
+  * Genuine medical, clinical, or intimate hygiene lookups.
+  * Legitimate news, journalism, or criminal/court reports that happen to involve adult subject matter.
+  * Movies or TV shows that may contain mild innuendo or mature non-explicit themes (BUT flag titles known for explicit nudity or graphic sexual scenes).
+- When something is genuinely ambiguous (e.g., an unfamiliar site or a movie with questionable reputation), place it in "review_recommended" rather than "high_confidence_flags".`,
+
+  loose: `STRICTNESS LEVEL: LOOSE
+- Focus primarily on clear explicit pornography, explicit nudity, erotica, adult cam/creator platforms, and sexually explicit media/text consumption.
+- Do NOT flag mainstream news, criminal reports, medical/hygiene lookups, general mature discussions, or mainstream movies/shows unless the user is specifically seeking explicit nudity or pornographic content.
+- Still ALWAYS report potential circumvention attempts in "circumvention_notices" regardless of strictness level.`,
+};
+
+// ── Settings & Rules DB Helpers ──────────────────────────────────────────────
+
+export async function getAiUserSettings(userId: number): Promise<AiUserSettings> {
+  const row = await queryOne(
+    "SELECT * FROM ai_user_settings WHERE user_id = ?",
+    [userId]
+  );
+
+  if (!row) {
+    return {
+      user_id: userId,
+      strictness_level: "moderate",
+      ai_tier: "byok",
+      byok_provider: "gemini",
+      byok_model: null,
+      byok_api_key: null,
+      managed_fallback_enabled: false,
+      enable_web_grounding: true,
+      report_hour: 22,
+      timezone: "America/New_York",
+    };
+  }
+
+  const level = String(row.strictness_level || "moderate");
+  const tier = String(row.ai_tier || "byok");
+  const provider = String(row.byok_provider || "gemini");
+  const rawKey = row.byok_api_key ? decrypt(String(row.byok_api_key)) : null;
+
+  return {
+    user_id: userId,
+    strictness_level: (["strict", "moderate", "loose"].includes(level)
+      ? level
+      : "moderate") as StrictnessLevel,
+    ai_tier: (tier === "managed" ? "managed" : "byok") as AiTier,
+    byok_provider: (["gemini", "anthropic", "openai"].includes(provider)
+      ? provider
+      : "gemini") as ByokProvider,
+    byok_model: row.byok_model ? String(row.byok_model) : null,
+    byok_api_key: rawKey || null,
+    managed_fallback_enabled: Number(row.managed_fallback_enabled || 0) === 1,
+    enable_web_grounding: Number(row.enable_web_grounding ?? 1) === 1,
+    report_hour: Number(row.report_hour ?? 22),
+    timezone: String(row.timezone || "America/New_York"),
+  };
+}
+
+export async function getActiveContextRules(userId: number): Promise<ContextRule[]> {
+  const rows = await queryAll(
+    `SELECT id, rule_type, title, instruction, created_by_role
+     FROM ai_context_rules
+     WHERE user_id = ? AND active = 1
+     ORDER BY rule_type, id`,
+    [userId]
+  );
+
+  return rows.map((r) => ({
+    id: Number(r.id),
+    rule_type: String(r.rule_type) as ContextRule["rule_type"],
+    title: decrypt(String(r.title || "")),
+    instruction: decrypt(String(r.instruction || "")),
+    created_by_role: String(r.created_by_role || "user"),
+  }));
+}
+
+// ── Digest Compiler (Pure, Testable) ─────────────────────────────────────────
+
+const MAX_DIGEST_CHARS = 55_000;
+
+export interface DeviceStatusSnapshot {
+  id: number;
+  name: string;
+  platform: string;
+  logging_status: string;
+  logging_stopped_at: string | null;
+  last_seen: string | null;
+}
+
+/**
+ * Compiles raw daily events across all user devices into a compact, readable
+ * chronological digest suitable for a single high-reasoning AI review call.
+ */
+export function compileDailyDigest(
+  reportDate: string,
+  devices: DeviceStatusSnapshot[],
+  events: ActivityEventInput[]
+): { digestText: string; stats: { total_events: number; devices_active: number } } {
+  const sorted = [...events].sort((a, b) =>
+    a.timestamp.localeCompare(b.timestamp)
+  );
+
+  const lines: string[] = [];
+  lines.push(`# Daily Activity Log — ${reportDate}`);
+  lines.push("");
+
+  // 1. Device status summary
+  lines.push("## Connected Devices & Integrity Status");
+  if (devices.length === 0) {
+    lines.push("- No devices linked yet.");
+  } else {
+    for (const d of devices) {
+      const devEvents = sorted.filter((e) => e.device_id === d.id);
+      const statusNote =
+        d.logging_status === "stopped_by_user"
+          ? `STOPPED BY USER at ${d.logging_stopped_at || "unknown"}`
+          : d.logging_status;
+      lines.push(
+        `- ${d.name} (${d.platform}): status=${statusNote}, events_logged=${devEvents.length}, last_seen=${d.last_seen || "never"}`
+      );
+    }
+  }
+  lines.push("");
+
+  // 2. Integrity & System events (always preserved verbatim, never compressed)
+  const integrityEvents = sorted.filter(
+    (e) => e.event_type === "integrity_event" || e.event_type === "system_event"
+  );
+  if (integrityEvents.length > 0) {
+    lines.push("## System & Integrity Events (Always Review Carefully)");
+    for (const e of integrityEvents) {
+      const t = e.timestamp.slice(11, 19);
+      const detail = [e.app_name, e.title, e.snippet].filter(Boolean).join(" | ");
+      lines.push(`- [${t}] (${e.device_name}) [${e.event_type}] ${detail.slice(0, 320)}`);
+    }
+    lines.push("");
+  }
+
+  // 3. Searches (always preserved verbatim)
+  const searches = sorted.filter((e) => e.event_type === "search");
+  if (searches.length > 0) {
+    lines.push("## Search Queries");
+    for (const e of searches) {
+      const t = e.timestamp.slice(11, 19);
+      const q = e.title || e.snippet || e.url || "(empty)";
+      const eng = e.domain || e.app_name || "search";
+      lines.push(`- [${t}] (${e.device_name}) [${eng}] "${q.slice(0, 240)}"`);
+    }
+    lines.push("");
+  }
+
+  // 4. Chronological timeline of browsing, app sessions, and mobile OCR captures
+  // Coalesce consecutive identical (device, app_name, domain, title) entries to save tokens.
+  const activity = sorted.filter(
+    (e) =>
+      e.event_type === "page_visit" ||
+      e.event_type === "app_session" ||
+      e.event_type === "ocr_snapshot"
+  );
+
+  lines.push("## Chronological Browsing, App & Screen-Text Timeline");
+  if (activity.length === 0) {
+    lines.push("- No browsing, app, or screen-text events recorded.");
+  } else {
+    interface CoalescedEntry {
+      start: string;
+      end: string;
+      device: string;
+      event_type: string;
+      app: string;
+      domain: string;
+      title: string;
+      url: string;
+      snippet: string;
+      totalSec: number;
+      count: number;
+    }
+
+    const coalesced: CoalescedEntry[] = [];
+    for (const e of activity) {
+      const keyApp = e.app_name || "";
+      const keyDomain = e.domain || "";
+      const keyTitle = (e.title || "").slice(0, 140);
+      const prev = coalesced[coalesced.length - 1];
+
+      if (
+        prev &&
+        prev.device === e.device_name &&
+        prev.event_type === e.event_type &&
+        prev.app === keyApp &&
+        prev.domain === keyDomain &&
+        prev.title === keyTitle
+      ) {
+        prev.end = e.timestamp;
+        prev.totalSec += e.duration_sec || 0;
+        prev.count += 1;
+        if (!prev.snippet && e.snippet) {
+          prev.snippet = e.snippet.slice(0, 260);
+        }
+      } else {
+        coalesced.push({
+          start: e.timestamp,
+          end: e.timestamp,
+          device: e.device_name,
+          event_type: e.event_type,
+          app: keyApp,
+          domain: keyDomain,
+          title: keyTitle,
+          url: (e.url || "").slice(0, 220),
+          snippet: (e.snippet || "").slice(0, 260),
+          totalSec: e.duration_sec || 0,
+          count: 1,
+        });
+      }
+    }
+
+    for (const c of coalesced) {
+      const t = c.start.slice(11, 19);
+      const dur = c.totalSec > 0 ? ` (${formatDuration(c.totalSec)})` : "";
+      const rep = c.count > 1 ? ` x${c.count}` : "";
+      const src = c.domain || c.app || "unknown";
+      const tag = c.event_type === "ocr_snapshot" ? "[OCR] " : "";
+      let line = `- [${t}] (${c.device}) ${tag}${src}`;
+      if (c.title) line += ` — "${c.title}"`;
+      line += `${dur}${rep}`;
+      if (c.url && c.url !== c.domain) line += ` | url=${c.url}`;
+      if (c.snippet) line += ` | excerpt="${c.snippet.replace(/\s+/g, " ")}"`;
+      lines.push(line);
+    }
+  }
+
+  let digestText = lines.join("\n");
+  if (digestText.length > MAX_DIGEST_CHARS) {
+    digestText =
+      digestText.slice(0, MAX_DIGEST_CHARS) +
+      "\n\n[Note: Timeline truncated due to unusually high daily volume; system/integrity events and searches above are complete.]";
+  }
+
+  const activeDeviceIds = new Set(sorted.map((e) => e.device_id));
+  return {
+    digestText,
+    stats: {
+      total_events: sorted.length,
+      devices_active: activeDeviceIds.size,
+    },
+  };
+}
+
+function formatDuration(sec: number): string {
+  if (sec < 60) return `${sec}s`;
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
+}
+
+// ── System Prompt Builder (Pure, Testable) ───────────────────────────────────
+
+export function buildDailyReviewSystemPrompt(
+  strictness: StrictnessLevel,
+  rules: ContextRule[]
+): string {
+  const watchOuts = rules.filter((r) => r.rule_type === "watch_out");
+  const approvedExceptions = rules.filter(
+    (r) => r.rule_type === "approved_exception"
+  );
+  const generalContext = rules.filter((r) => r.rule_type === "general_context");
+
+  const sections: string[] = [
+    `You are the daily accountability reviewer for Temperance, an honest, nuanced digital accountability system shared transparently between a user and their accountability partner.`,
+    ``,
+    `YOUR ROLE:`,
+    `Review the entire day's activity log across all of the user's devices in context — looking at sequences, dwell times, searches, titles, domains, apps, mobile OCR text, and system integrity events — and produce a calm, accurate, non-preachy daily report.`,
+    `If you encounter an unfamiliar website, obscure magazine, app, movie, or media title that looks unusual or potentially adult-oriented, use your knowledge (and search tools if available) to determine what it actually is before judging.`,
+    ``,
+    STRICTNESS_RUBRICS[strictness],
+  ];
+
+  if (watchOuts.length > 0) {
+    sections.push(
+      ``,
+      `CUSTOM WATCH-OUTS (Personal struggle areas to actively monitor):`,
+      ...watchOuts.map((r) => `- ${r.title}: ${r.instruction}`)
+    );
+  }
+
+  if (approvedExceptions.length > 0) {
+    sections.push(
+      ``,
+      `PARTNER-APPROVED EXCEPTIONS (Already reviewed by the partner with the user):`,
+      `Do NOT re-flag routine usage matching these verified exceptions, UNLESS the log shows the user clearly abusing them for explicit content or circumvention beyond the approved scope:`,
+      ...approvedExceptions.map((r) => `- ${r.title}: ${r.instruction}`)
+    );
+  }
+
+  if (generalContext.length > 0) {
+    sections.push(
+      ``,
+      `GENERAL USER CONTEXT:`,
+      ...generalContext.map((r) => `- ${r.title}: ${r.instruction}`)
+    );
+  }
+
+  sections.push(
+    ``,
+    `THREE DISTINCT FLAGGING MECHANISMS (Use the right bucket — never lump everything together):`,
+    `1. "high_confidence_flags": You have HIGH confidence the user accessed explicit content, erotica, pornography, or clearly violated the active strictness tier / custom watch-out rules. Be objective and concise; never include graphic descriptions.`,
+    `2. "review_recommended": Something that is NOT definitively explicit, OR is borderline/gray-area media, an unfamiliar/mixed-content site, or a pattern that might have been problematic for the user. Frame neutrally so the partner can decide whether to discuss it with the user.`,
+    `3. "circumvention_notices": Any tool, OS/partition/boot change, VM, VPN/Tor, Task Manager/kill attempt, root/sideloading, unlogged browser attempt, daemon gap, or voluntary logging stop that COULD be used to circumvent the daily report — even if there may be a genuine legitimate use case. Always mention the possible legitimate use case alongside the bypass risk, and recommend that the partner review it with the user.`,
+    ``,
+    `OVERALL STATUS RULE:`,
+    `- "high_confidence" if high_confidence_flags is non-empty`,
+    `- else "integrity_notice" if circumvention_notices has any medium/high risk item`,
+    `- else "review_recommended" if review_recommended is non-empty or circumvention_notices is non-empty`,
+    `- else "clean"`,
+    ``,
+    `OUTPUT FORMAT — Respond with ONLY valid JSON (no markdown fences, no commentary outside JSON):`,
+    `{
+  "overall_status": "clean" | "review_recommended" | "integrity_notice" | "high_confidence",
+  "executive_summary": "2-3 sentence calm, objective summary suitable for both partner and user.",
+  "clean_highlights": ["1-3 brief neutral/encouraging observations when day was mostly or fully clean"],
+  "high_confidence_flags": [
+    {
+      "id": "hc_1",
+      "timestamp": "HH:MM or ISO",
+      "device": "Device Name",
+      "title": "Short neutral headline",
+      "category": "explicit_content | erotica | suggestive_media | custom_watch_out",
+      "summary": "Clear, non-graphic explanation of what occurred and why it was flagged.",
+      "evidence": ["domain / title / duration"]
+    }
+  ],
+  "review_recommended": [
+    {
+      "id": "rev_1",
+      "timestamp": "HH:MM or ISO",
+      "device": "Device Name",
+      "title": "Short neutral headline",
+      "summary": "Why this might be worth a check-in.",
+      "context_notes": "Nuance or plausible benign context.",
+      "suggested_question": "Gentle, non-accusatory question the partner could ask."
+    }
+  ],
+  "circumvention_notices": [
+    {
+      "id": "circ_1",
+      "timestamp": "HH:MM or ISO",
+      "device": "Device Name",
+      "title": "Short headline (e.g., VirtualBox installed / Unlogged browser opened)",
+      "risk_level": "low" | "medium" | "high",
+      "legitimate_use_note": "Possible legitimate reason this exists.",
+      "bypass_risk": "How this could bypass daily accountability logging.",
+      "recommendation": "Suggested action for partner to review with user."
+    }
+  ],
+  "device_integrity_summary": [
+    {
+      "device": "Device Name",
+      "status": "healthy" | "gaps_detected" | "stopped_by_user" | "tamper_alert",
+      "note": "Brief status note"
+    }
+  ]
+}`
+  );
+
+  return sections.join("\n");
+}
+
+// ── Multi-Provider AI Dispatcher (BYOK + Managed Gemini Fallback) ────────────
+
+export interface AiCallResult {
+  text: string;
+  model: string;
+  provider: ByokProvider;
+  tier_used: AiTier;
+  token_usage?: { input?: number; output?: number; total?: number };
+  error?: string;
+}
+
+export async function callReasoningModel(
+  settings: AiUserSettings,
+  systemPrompt: string,
+  userContent: string
+): Promise<AiCallResult> {
+  const serverGeminiKey = process.env.AI_PROVIDER_KEY || "";
+
+  // Managed tier → call server Gemini directly
+  if (settings.ai_tier === "managed") {
+    if (!serverGeminiKey) {
+      return {
+        text: "",
+        model: DEFAULT_GEMINI_MODEL,
+        provider: "gemini",
+        tier_used: "managed",
+        error: "Server managed AI key (AI_PROVIDER_KEY) is not configured.",
+      };
+    }
+    return callGeminiWithFallback(
+      serverGeminiKey,
+      DEFAULT_GEMINI_MODEL,
+      systemPrompt,
+      userContent,
+      settings.enable_web_grounding,
+      "managed"
+    );
+  }
+
+  // Free / BYOK tier → try user's key first
+  if (settings.byok_api_key) {
+    let res: AiCallResult;
+    if (settings.byok_provider === "anthropic") {
+      res = await callAnthropic(
+        settings.byok_api_key,
+        settings.byok_model || DEFAULT_ANTHROPIC_MODEL,
+        systemPrompt,
+        userContent
+      );
+    } else if (settings.byok_provider === "openai") {
+      res = await callOpenAI(
+        settings.byok_api_key,
+        settings.byok_model || DEFAULT_OPENAI_MODEL,
+        systemPrompt,
+        userContent
+      );
+    } else {
+      res = await callGeminiWithFallback(
+        settings.byok_api_key,
+        settings.byok_model || DEFAULT_GEMINI_MODEL,
+        systemPrompt,
+        userContent,
+        settings.enable_web_grounding,
+        "byok"
+      );
+    }
+
+    if (!res.error) return res;
+
+    // Optional managed Gemini fallback for paid/hybrid accounts
+    if (settings.managed_fallback_enabled && serverGeminiKey) {
+      console.warn(
+        `BYOK call failed (${res.error}); falling back to managed Gemini`
+      );
+      return callGeminiWithFallback(
+        serverGeminiKey,
+        DEFAULT_GEMINI_MODEL,
+        systemPrompt,
+        userContent,
+        settings.enable_web_grounding,
+        "managed"
+      );
+    }
+    return res;
+  }
+
+  // No BYOK key set — use managed fallback if enabled
+  if (settings.managed_fallback_enabled && serverGeminiKey) {
+    return callGeminiWithFallback(
+      serverGeminiKey,
+      DEFAULT_GEMINI_MODEL,
+      systemPrompt,
+      userContent,
+      settings.enable_web_grounding,
+      "managed"
+    );
+  }
+
+  return {
+    text: "",
+    model: settings.byok_model || DEFAULT_GEMINI_MODEL,
+    provider: settings.byok_provider,
+    tier_used: "byok",
+    error:
+      "No API key configured. Add your own API key in AI Policy & Settings (Free tier) or switch to the Managed plan.",
+  };
+}
+
+async function callGeminiWithFallback(
+  apiKey: string,
+  primaryModel: string,
+  systemPrompt: string,
+  userContent: string,
+  enableGrounding: boolean,
+  tierUsed: AiTier
+): Promise<AiCallResult> {
+  const first = await callGeminiOnce(
+    apiKey,
+    primaryModel,
+    systemPrompt,
+    userContent,
+    enableGrounding,
+    tierUsed
+  );
+  if (!first.error) return first;
+
+  // If primary model is unavailable on this key (e.g. 404/unsupported) or grounding
+  // failed, fall back cleanly to the workhorse model.
+  if (
+    primaryModel !== FALLBACK_GEMINI_MODEL &&
+    (first.error.includes("404") ||
+      first.error.includes("not found") ||
+      first.error.includes("not supported"))
+  ) {
+    return callGeminiOnce(
+      apiKey,
+      FALLBACK_GEMINI_MODEL,
+      systemPrompt,
+      userContent,
+      enableGrounding,
+      tierUsed
+    );
+  }
+  return first;
+}
+
+async function callGeminiOnce(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userContent: string,
+  enableGrounding: boolean,
+  tierUsed: AiTier
+): Promise<AiCallResult> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const payload: any = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: [{ role: "user", parts: [{ text: userContent }] }],
+    generationConfig: {
+      temperature: 0.2,
+    },
+    safetySettings: [
+      { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+      { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+      { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+      { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
+    ],
+  };
+
+  if (enableGrounding) {
+    payload.tools = [{ google_search: {} }];
+  } else {
+    payload.generationConfig.responseMimeType = "application/json";
+  }
+
+  let resp: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      resp = null;
+    }
+    if (resp && resp.ok) break;
+    const transient =
+      !resp || [429, 500, 502, 503, 504].includes(resp.status);
+    if (!transient || attempt === 2) break;
+    await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+  }
+
+  if (!resp || !resp.ok) {
+    let detail = resp ? `HTTP ${resp.status}` : "network error";
+    try {
+      if (resp) {
+        const err = await resp.json();
+        if (err?.error?.message) detail = `${detail}: ${err.error.message}`;
+      }
+    } catch {
+      /* ignore */
+    }
+    return {
+      text: "",
+      model,
+      provider: "gemini",
+      tier_used: tierUsed,
+      error: detail,
+    };
+  }
+
+  const data = await resp.json();
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const text = parts
+    .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
+    .join("")
+    .trim();
+
+  const u = data?.usageMetadata || {};
+  return {
+    text,
+    model,
+    provider: "gemini",
+    tier_used: tierUsed,
+    token_usage: {
+      input: u.promptTokenCount,
+      output: u.candidatesTokenCount,
+      total: u.totalTokenCount,
+    },
+    error: text ? undefined : "Empty response from Gemini",
+  };
+}
+
+async function callAnthropic(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userContent: string
+): Promise<AiCallResult> {
+  try {
+    const resp = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: 4096,
+        temperature: 0.2,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userContent }],
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => "");
+      return {
+        text: "",
+        model,
+        provider: "anthropic",
+        tier_used: "byok",
+        error: `HTTP ${resp.status}: ${errText.slice(0, 200)}`,
+      };
+    }
+    const data = await resp.json();
+    const text = (data?.content || [])
+      .map((c: any) => (c?.type === "text" ? c.text : ""))
+      .join("")
+      .trim();
+    return {
+      text,
+      model,
+      provider: "anthropic",
+      tier_used: "byok",
+      token_usage: {
+        input: data?.usage?.input_tokens,
+        output: data?.usage?.output_tokens,
+        total:
+          (data?.usage?.input_tokens || 0) + (data?.usage?.output_tokens || 0),
+      },
+      error: text ? undefined : "Empty response from Anthropic",
+    };
+  } catch (err: any) {
+    return {
+      text: "",
+      model,
+      provider: "anthropic",
+      tier_used: "byok",
+      error: err?.message || "Anthropic request failed",
+    };
+  }
+}
+
+async function callOpenAI(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userContent: string
+): Promise<AiCallResult> {
+  try {
+    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userContent },
+        ],
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => "");
+      return {
+        text: "",
+        model,
+        provider: "openai",
+        tier_used: "byok",
+        error: `HTTP ${resp.status}: ${errText.slice(0, 200)}`,
+      };
+    }
+    const data = await resp.json();
+    const text = (data?.choices?.[0]?.message?.content || "").trim();
+    return {
+      text,
+      model,
+      provider: "openai",
+      tier_used: "byok",
+      token_usage: {
+        input: data?.usage?.prompt_tokens,
+        output: data?.usage?.completion_tokens,
+        total: data?.usage?.total_tokens,
+      },
+      error: text ? undefined : "Empty response from OpenAI",
+    };
+  } catch (err: any) {
+    return {
+      text: "",
+      model,
+      provider: "openai",
+      tier_used: "byok",
+      error: err?.message || "OpenAI request failed",
+    };
+  }
+}
+
+// ── JSON Extraction & Normalization ──────────────────────────────────────────
+
+export function extractJsonObject(raw: string): any {
+  let cleaned = raw.trim();
+  if (cleaned.startsWith("```")) {
+    cleaned = cleaned
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+  }
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const first = cleaned.indexOf("{");
+    const last = cleaned.lastIndexOf("}");
+    if (first >= 0 && last > first) {
+      return JSON.parse(cleaned.slice(first, last + 1));
+    }
+    throw new Error("AI response did not contain valid JSON");
+  }
+}
+
+export function normalizeDailyReport(
+  parsed: any,
+  stats: { total_events: number; devices_active: number; report_date: string }
+): DailyReportPayload {
+  const hc: HighConfidenceFlag[] = Array.isArray(parsed?.high_confidence_flags)
+    ? parsed.high_confidence_flags.map((f: any, i: number) => ({
+        id: String(f?.id || `hc_${i + 1}`),
+        timestamp: String(f?.timestamp || ""),
+        device: String(f?.device || "Unknown"),
+        title: String(f?.title || "Flagged Activity"),
+        category: String(f?.category || "explicit_content"),
+        summary: String(f?.summary || ""),
+        evidence: Array.isArray(f?.evidence) ? f.evidence.map(String) : [],
+      }))
+    : [];
+
+  const rev: ReviewRecommendedItem[] = Array.isArray(parsed?.review_recommended)
+    ? parsed.review_recommended.map((r: any, i: number) => ({
+        id: String(r?.id || `rev_${i + 1}`),
+        timestamp: String(r?.timestamp || ""),
+        device: String(r?.device || "Unknown"),
+        title: String(r?.title || "Item for Discussion"),
+        summary: String(r?.summary || ""),
+        context_notes: String(r?.context_notes || ""),
+        suggested_question: String(r?.suggested_question || ""),
+      }))
+    : [];
+
+  const circ: CircumventionNotice[] = Array.isArray(
+    parsed?.circumvention_notices
+  )
+    ? parsed.circumvention_notices.map((c: any, i: number) => ({
+        id: String(c?.id || `circ_${i + 1}`),
+        timestamp: String(c?.timestamp || ""),
+        device: String(c?.device || "Unknown"),
+        title: String(c?.title || "Device Integrity Notice"),
+        risk_level: (["low", "medium", "high"].includes(c?.risk_level)
+          ? c.risk_level
+          : "medium") as "low" | "medium" | "high",
+        legitimate_use_note: String(c?.legitimate_use_note || ""),
+        bypass_risk: String(c?.bypass_risk || ""),
+        recommendation: String(c?.recommendation || ""),
+      }))
+    : [];
+
+  const devSummary: DeviceIntegritySummary[] = Array.isArray(
+    parsed?.device_integrity_summary
+  )
+    ? parsed.device_integrity_summary.map((d: any) => ({
+        device: String(d?.device || "Device"),
+        status: (["healthy", "gaps_detected", "stopped_by_user", "tamper_alert"].includes(
+          d?.status
+        )
+          ? d.status
+          : "healthy") as DeviceIntegritySummary["status"],
+        note: String(d?.note || ""),
+      }))
+    : [];
+
+  // Re-derive overall_status deterministically so the badge always matches the findings
+  let status: ReportStatus = "clean";
+  if (hc.length > 0) {
+    status = "high_confidence";
+  } else if (circ.some((c) => c.risk_level === "high" || c.risk_level === "medium")) {
+    status = "integrity_notice";
+  } else if (rev.length > 0 || circ.length > 0) {
+    status = "review_recommended";
+  }
+
+  return {
+    overall_status: status,
+    executive_summary: String(
+      parsed?.executive_summary ||
+        (status === "clean"
+          ? "No concerning activity or device integrity issues were found today."
+          : "Daily accountability review completed.")
+    ),
+    clean_highlights: Array.isArray(parsed?.clean_highlights)
+      ? parsed.clean_highlights.map(String).slice(0, 5)
+      : [],
+    high_confidence_flags: hc,
+    review_recommended: rev,
+    circumvention_notices: circ,
+    device_integrity_summary: devSummary,
+    stats,
+  };
+}
+
+// ── End-to-End Daily Report Runner ───────────────────────────────────────────
+
+export async function generateDailyReportForUser(
+  userId: number,
+  reportDate?: string
+): Promise<{
+  reportId: number;
+  reportDate: string;
+  report: DailyReportPayload;
+  modelUsed: string;
+  aiTier: AiTier;
+}> {
+  const dateStr = reportDate || new Date().toISOString().slice(0, 10);
+  const windowStart = `${dateStr}T00:00:00.000Z`;
+  const windowEnd = `${dateStr}T23:59:59.999Z`;
+
+  const [settings, rules, deviceRows, eventRows] = await Promise.all([
+    getAiUserSettings(userId),
+    getActiveContextRules(userId),
+    queryAll(
+      `SELECT id, name, platform, logging_status, logging_stopped_at, last_seen
+       FROM devices WHERE user_id = ? AND (app_type IS NULL OR app_type = 'temperance')`,
+      [userId]
+    ),
+    queryAll(
+      `SELECT e.*, d.name as device_name, d.platform as device_platform
+       FROM activity_events e
+       JOIN devices d ON d.id = e.device_id
+       WHERE e.user_id = ? AND e.timestamp >= ? AND e.timestamp <= ?
+       ORDER BY e.timestamp ASC`,
+      [userId, windowStart, windowEnd]
+    ),
+  ]);
+
+  const devices: DeviceStatusSnapshot[] = deviceRows.map((d) => ({
+    id: Number(d.id),
+    name: String(d.name),
+    platform: String(d.platform || "unknown"),
+    logging_status: String(d.logging_status || "active"),
+    logging_stopped_at: d.logging_stopped_at ? String(d.logging_stopped_at) : null,
+    last_seen: d.last_seen ? String(d.last_seen) : null,
+  }));
+
+  const events: ActivityEventInput[] = eventRows.map((e) => ({
+    id: Number(e.id),
+    device_id: Number(e.device_id),
+    device_name: String(e.device_name || "Device"),
+    platform: String(e.device_platform || "unknown"),
+    timestamp: String(e.timestamp),
+    event_type: String(e.event_type) as ActivityEventInput["event_type"],
+    app_name: e.app_name ? String(e.app_name) : null,
+    domain: e.domain ? String(e.domain) : null,
+    title: e.title ? decrypt(String(e.title)) : null,
+    url: e.url ? decrypt(String(e.url)) : null,
+    snippet: e.snippet ? decrypt(String(e.snippet)) : null,
+    duration_sec: Number(e.duration_sec || 0),
+    metadata: e.metadata ? safeJsonParse(decrypt(String(e.metadata))) : null,
+  }));
+
+  const { digestText, stats } = compileDailyDigest(dateStr, devices, events);
+  const fullStats = { ...stats, report_date: dateStr };
+
+  let reportPayload: DailyReportPayload;
+  let modelUsed = "none";
+  let aiTier: AiTier = settings.ai_tier;
+  let tokenUsageJson: string | null = null;
+
+  // Fast-path: if zero events AND all devices healthy (not stopped), skip API cost
+  const anyStopped = devices.some((d) => d.logging_status !== "active");
+  if (events.length === 0 && !anyStopped) {
+    reportPayload = {
+      overall_status: "clean",
+      executive_summary:
+        devices.length === 0
+          ? "No devices were linked to this account yet."
+          : "No activity was recorded on your linked devices today, and no integrity issues were detected.",
+      clean_highlights: ["Quiet day with no activity flags."],
+      high_confidence_flags: [],
+      review_recommended: [],
+      circumvention_notices: [],
+      device_integrity_summary: devices.map((d) => ({
+        device: d.name,
+        status: "healthy",
+        note: `No activity logged; last seen ${d.last_seen || "never"}`,
+      })),
+      stats: fullStats,
+    };
+  } else {
+    const systemPrompt = buildDailyReviewSystemPrompt(
+      settings.strictness_level,
+      rules
+    );
+    const aiRes = await callReasoningModel(settings, systemPrompt, digestText);
+    modelUsed = `${aiRes.provider}:${aiRes.model}`;
+    aiTier = aiRes.tier_used;
+    tokenUsageJson = aiRes.token_usage ? JSON.stringify(aiRes.token_usage) : null;
+
+    if (aiRes.error) {
+      throw new Error(`AI review failed (${modelUsed}): ${aiRes.error}`);
+    }
+
+    const parsed = extractJsonObject(aiRes.text);
+    reportPayload = normalizeDailyReport(parsed, fullStats);
+  }
+
+  const now = new Date().toISOString();
+  await execute(
+    `INSERT INTO daily_reports (
+       user_id, report_date, status, strictness_level, summary, report_json,
+       model_used, ai_tier, token_usage, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, report_date) DO UPDATE SET
+       status=excluded.status,
+       strictness_level=excluded.strictness_level,
+       summary=excluded.summary,
+       report_json=excluded.report_json,
+       model_used=excluded.model_used,
+       ai_tier=excluded.ai_tier,
+       token_usage=excluded.token_usage,
+       created_at=excluded.created_at`,
+    [
+      userId,
+      dateStr,
+      reportPayload.overall_status,
+      settings.strictness_level,
+      encrypt(reportPayload.executive_summary),
+      encrypt(JSON.stringify(reportPayload)),
+      modelUsed,
+      aiTier,
+      tokenUsageJson,
+      now,
+    ]
+  );
+
+  const saved = await queryOne(
+    "SELECT id FROM daily_reports WHERE user_id = ? AND report_date = ?",
+    [userId, dateStr]
+  );
+  const reportId = Number(saved?.id);
+
+  // Mark reviewed events and immediately prune reviewed raw events older than 24h
+  if (eventRows.length > 0 && reportId) {
+    await execute(
+      `UPDATE activity_events SET reviewed_report_id = ?
+       WHERE user_id = ? AND timestamp >= ? AND timestamp <= ?`,
+      [reportId, userId, windowStart, windowEnd]
+    );
+  }
+
+  const pruneCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  await execute(
+    "DELETE FROM activity_events WHERE user_id = ? AND reviewed_report_id IS NOT NULL AND timestamp < ?",
+    [userId, pruneCutoff]
+  ).catch(() => {});
+
+  return {
+    reportId,
+    reportDate: dateStr,
+    report: reportPayload,
+    modelUsed,
+    aiTier,
+  };
+}
+
+// ── First-Time Onboarding Circumvention Risk Audit ───────────────────────────
+
+export async function runOnboardingAudit(
+  userId: number,
+  deviceId: number,
+  platform: string,
+  inventory: Record<string, any>
+): Promise<{ auditId: number; audit: OnboardingAuditPayload; modelUsed: string }> {
+  const settings = await getAiUserSettings(userId);
+
+  const systemPrompt = `You are a digital accountability setup advisor for Temperance.
+You are reviewing a one-time, read-only device readiness scan for a ${platform} device.
+Your job is to spot things ALREADY on this device that could accidentally or intentionally allow bypassing daily activity logging (such as dual-boot OS partitions, virtual machines, WSL/containers, extra unlogged browsers, VPN/Tor clients, multiple OS user accounts, Android root/Magisk, Secure Folder / Work Profile / Dual Apps, sideloading enabled, or missing Android permissions/battery exemptions).
+
+Be helpful, practical, and non-judgmental — recognize that many tools (like Docker, VirtualBox, or WSL) have legitimate work uses, and suggest either locking them down OR documenting them as partner-approved exceptions.
+
+Respond with ONLY valid JSON:
+{
+  "overall_readiness": "strong" | "needs_attention" | "high_risk",
+  "summary": "2-3 sentence summary of this device's accountability readiness.",
+  "findings": [
+    {
+      "id": "audit_1",
+      "title": "Short clear title",
+      "severity": "high" | "medium" | "low" | "good",
+      "category": "dual_boot | virtualization | browser | network | accounts | permissions | mobile_profile | system",
+      "detail": "What was detected on the device.",
+      "recommendation": "Concrete next step to address it or review with your partner."
+    }
+  ]
+}`;
+
+  const userContent = `Platform: ${platform}\nRead-only Device Inventory:\n${JSON.stringify(
+    inventory,
+    null,
+    2
+  ).slice(0, 25_000)}`;
+
+  const aiRes = await callReasoningModel(settings, systemPrompt, userContent);
+  if (aiRes.error) {
+    throw new Error(`Onboarding audit failed: ${aiRes.error}`);
+  }
+
+  const parsed = extractJsonObject(aiRes.text);
+  const findings: OnboardingAuditFinding[] = Array.isArray(parsed?.findings)
+    ? parsed.findings.map((f: any, i: number) => ({
+        id: String(f?.id || `audit_${i + 1}`),
+        title: String(f?.title || "Finding"),
+        severity: (["high", "medium", "low", "good"].includes(f?.severity)
+          ? f.severity
+          : "medium") as OnboardingAuditFinding["severity"],
+        category: String(f?.category || "system"),
+        detail: String(f?.detail || ""),
+        recommendation: String(f?.recommendation || ""),
+      }))
+    : [];
+
+  const audit: OnboardingAuditPayload = {
+    overall_readiness: (["strong", "needs_attention", "high_risk"].includes(
+      parsed?.overall_readiness
+    )
+      ? parsed.overall_readiness
+      : findings.some((f) => f.severity === "high")
+      ? "high_risk"
+      : findings.some((f) => f.severity === "medium")
+      ? "needs_attention"
+      : "strong") as OnboardingAuditPayload["overall_readiness"],
+    summary: String(parsed?.summary || "Device readiness scan completed."),
+    findings,
+  };
+
+  const now = new Date().toISOString();
+  await execute(
+    `INSERT INTO onboarding_audits (user_id, device_id, platform, raw_inventory, audit_json, resolved_items, created_at)
+     VALUES (?, ?, ?, ?, ?, '{}', ?)`,
+    [
+      userId,
+      deviceId,
+      platform,
+      encrypt(JSON.stringify(inventory)),
+      encrypt(JSON.stringify(audit)),
+      now,
+    ]
+  );
+
+  const row = await queryOne(
+    "SELECT id FROM onboarding_audits WHERE user_id = ? AND device_id = ? ORDER BY id DESC LIMIT 1",
+    [userId, deviceId]
+  );
+
+  return {
+    auditId: Number(row?.id || 0),
+    audit,
+    modelUsed: `${aiRes.provider}:${aiRes.model}`,
+  };
+}
+
+function safeJsonParse(raw: string): Record<string, any> | null {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}

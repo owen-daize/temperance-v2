@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+venv/
+.venv/
+
+# Node / Next.js
+webapp/node_modules/
+webapp/.next/
+webapp/out/
+webapp/tsconfig.tsbuildinfo
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+*.jks
+*.keystore
+*.apk
+keystore.properties
+
+# Secrets & Environment
+.env
+.env.*
+.env*.local
+webapp/.env
+webapp/.env.*
+!webapp/.env.example
+.vercel/
+.publish.conf
+*.pem
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

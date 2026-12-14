@@ -1,0 +1,36 @@
+/**
+ * Temperance v2 — Compact Page Summary Extractor (Firefox Content Script)
+ */
+
+browser.runtime.onMessage.addListener((message) => {
+  if (message?.action !== "getBriefSummary") return;
+
+  const host = window.location.hostname;
+  if (host === "127.0.0.1" || host === "localhost") {
+    return Promise.resolve({ title: "", snippet: "" });
+  }
+
+  const parts = [];
+  const meta = document.querySelector('meta[name="description"]');
+  if (meta?.content) parts.push(meta.content.trim());
+
+  const h1 = document.querySelector("h1");
+  if (h1?.textContent) {
+    const t = h1.textContent.trim();
+    if (t && !parts.includes(t)) parts.push(t);
+  }
+
+  const paragraphs = document.querySelectorAll("main p, article p, p");
+  for (const p of paragraphs) {
+    const txt = (p.textContent || "").replace(/\s+/g, " ").trim();
+    if (txt.length >= 30) {
+      parts.push(txt);
+      if (parts.join(" ").length >= 350) break;
+    }
+  }
+
+  return Promise.resolve({
+    title: (document.title || "").slice(0, 200),
+    snippet: parts.join(" — ").slice(0, 380),
+  });
+});

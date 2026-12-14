@@ -1,0 +1,45 @@
+<resources>
+    <string name="app_name">Temperance</string>
+
+    <!-- Accessibility -->
+    <string name="accessibility_service_label">Temperance Content Monitor</string>
+    <string name="accessibility_service_description">Reads visible text on screen and sends it to the Temperance AI for content analysis. Required for the accountability and blocking features to work. Disabling this service effectively turns off content filtering — if your accountability level is Locked, Moderate, or Strict, your accountability partner will be notified.</string>
+
+    <!-- Device admin -->
+    <string name="device_admin_label">Temperance Uninstall Protection</string>
+    <string name="device_admin_description">Prevents Temperance from being uninstalled without going through the authorized removal flow (challenges or partner approval, depending on your accountability level). Activating this is what makes lockdown actually hold.</string>
+
+    <!-- Foreground service -->
+    <string name="monitor_service_notification_title">Temperance is active</string>
+    <string name="monitor_service_notification_text">Monitoring content and enforcing your accountability settings.</string>
+
+    <!-- Navigation (bottom bar — 5 tabs) -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_blocking">Blocking</string>
+    <string name="nav_schedule">Schedule</string>
+    <string name="nav_monitor">Monitor</string>
+    <string name="nav_more">More</string>
+
+    <!-- Sub-screens in More menu -->
+    <string name="nav_apps">Apps</string>
+    <string name="nav_notifications">Notifications</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_setup">Setup</string>
+    <string name="nav_statistics">Statistics</string>
+
+    <!-- Accountability levels -->
+    <string name="level_strict">Strict</string>
+    <string name="level_moderate">Moderate</string>
+    <string name="level_locked">Locked</string>
+    <string name="level_unsafe">Unsafe</string>
+
+    <!-- Block overlay -->
+    <string name="block_overlay_title">Content blocked</string>
+    <string name="block_overlay_reason">Temperance flagged this content.</string>
+    <string name="block_overlay_close">Return to home</string>
+    <string name="block_overlay_challenge">Complete challenge to continue</string>
+
+    <!-- Install regulation -->
+    <string name="install_detected_title">App install detected</string>
+    <string name="install_detected_body">%1$s was installed. Your partner has been notified.</string>
+</resources>
