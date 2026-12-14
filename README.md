@@ -21,7 +21,7 @@ Instead of brittle real-time active blocking with constant low-tier AI calls, Te
 | Directory | Purpose |
 |---|---|
 | `webapp/` | Next.js + Turso backend, dual-tier daily AI review engine (`lib/ai-review.ts`), Email + Web Push dispatcher (`lib/notify.ts`), and User/Partner dashboard |
-| `desktop/` | Unified cross-platform Linux & Windows passive logger daemon, 30s-grace unlogged browser guard, onboarding readiness scanner, and minimal status UI |
+| `desktop/` | Unified Linux & Windows passive logger daemon, **on-device in-app OCR** (sees inside Steam, Discord, media/streaming apps, PDFs, VMs with zero uploaded images), 30s-grace unlogged browser guard, onboarding readiness scanner, one-command installers, and minimal status UI |
 | `extension-chromium/` | Lightweight v2.0.0 passive browser logger for Chrome, Brave, Edge, Vivaldi, Opera |
 | `extension-firefox/` | Lightweight v2.0.0 passive browser logger for Firefox |
 | `android/` | Android Kotlin/Compose passive logger using AccessibilityService + on-device ML Kit OCR + mobile readiness scanner |

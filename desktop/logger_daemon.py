@@ -30,7 +30,7 @@ from typing import Any
 
 import requests
 
-from desktop import CLIENT_VERSION, store
+from desktop import CLIENT_VERSION, screen_ocr, store
 
 IS_WINDOWS = sys.platform == "win32"
 _NOWIN = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
@@ -39,6 +39,7 @@ LOCAL_HOST = "127.0.0.1"
 LOCAL_PORT = 8080
 SYNC_INTERVAL_SEC = 300        # 5 minutes
 WINDOW_POLL_SEC = 5            # active window check every 5s
+IN_APP_OCR_COOLDOWN_SEC = 30   # on-device screen text extraction cooldown for Steam/Discord/media apps
 BROWSER_GUARD_POLL_SEC = 10    # unlogged browser check every 10s
 EXTENSION_TIMEOUT_SEC = 45     # 3 missed 15s heartbeats
 UNLOGGED_GRACE_SEC = 30        # 30s warning grace period before closing unlogged browser
@@ -303,6 +304,8 @@ def _get_active_window() -> tuple[str, str] | None:
 def _run_window_logger() -> None:
     current_key: tuple[str, str] | None = None
     session_start = time.time()
+    last_ocr_ts = 0.0
+    last_ocr_sig = ""
 
     def _flush(key: tuple[str, str] | None, start_ts: float) -> None:
         if not key:
@@ -337,6 +340,27 @@ def _run_window_logger() -> None:
             # Flush long sessions every 5 minutes so data stays fresh
             _flush(current_key, session_start)
             session_start = time.time()
+
+        # On-device in-app screen text extraction (Steam, Discord, media/streaming, PDFs, VMs)
+        if current_key is not None:
+            app_name, title = current_key
+            now = time.time()
+            if (
+                (now - last_ocr_ts) >= IN_APP_OCR_COOLDOWN_SEC
+                and screen_ocr.should_ocr_window(app_name, title)
+            ):
+                last_ocr_ts = now
+                ocr_text = screen_ocr.extract_screen_text()
+                if ocr_text:
+                    sig = f"{app_name}|{ocr_text[:100]}"
+                    if sig != last_ocr_sig:
+                        last_ocr_sig = sig
+                        store.enqueue_event(
+                            "ocr_snapshot",
+                            app_name=app_name,
+                            title=title or f"In-app view ({app_name})",
+                            snippet=ocr_text,
+                        )
 
         _shutdown_event.wait(WINDOW_POLL_SEC)
 

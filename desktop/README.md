@@ -1,29 +1,41 @@
 # Temperance v2 — Slim Desktop Logger (Linux & Windows)
 
-Replaces the legacy v1 active blocker (~23,000 lines) with a lightweight, unified cross-platform passive logger (~900 lines).
+Unified cross-platform daily accountability logger (~1,000 lines total vs. ~23,000 in v1).
 
-## Architecture
-- `store.py` — Minimal SQLite event buffer (deletes rows immediately after syncing to `/api/v2/ingest`).
-- `logger_daemon.py` — Unified Linux/Windows background service:
-  - Coalesced active-window/app session logging (zero real-time AI calls).
-  - Local HTTP receiver (`127.0.0.1:8080`) for the passive Chromium & Firefox extensions (`/v2/event`, `/v2/heartbeat`, `/v2/status`).
-  - **Unlogged Browser Guard:** Warns with a 30-second grace period if a browser runs without the extension heartbeat, closes it if still unlogged, and records an integrity event.
+## What It Captures
+- **Web Browsers** (via `extension-chromium/` or `extension-firefox/`): sanitized URL, page title, search queries, dwell time, and compact page excerpt (skipping banking/password managers).
+- **Inside Non-Browser Apps** (`screen_ocr.py`): on-device, in-memory OCR (`mss` + `rapidocr-onnxruntime`, with `pytesseract` fallback) runs every ~30s while content-capable apps like **Steam, Discord, Telegram, VLC/mpv, Stremio, Netflix/streaming apps, PDF/image viewers, and VMs** are focused — so the daily AI sees *what* you viewed inside Steam or media players, without ever saving or uploading screenshots.
+- **Anti-Circumvention:**
+  - Hardened auto-restarting service (`systemd` on Linux, Task Scheduler on Windows).
+  - Unlogged browser guard (30-second warning grace period → closes unlogged browser → logs integrity event).
   - Passive terminal history & package-install watcher for the daily circumvention review.
-  - Unclean-kill detection → immediate partner tamper alert via `/api/v2/logging-state`.
-  - 5-minute batch sync to `POST /api/v2/ingest`.
-- `audit_scanner.py` — First-time read-only device readiness scan (dual-boot/EFI, VMs/WSL/Docker, installed browsers, VPN/proxy/torrent tools, OS accounts) uploaded to `POST /api/v2/audit`.
-- `app_ui.py` — Single minimal cross-platform status/setup UI (link device, sync now, run readiness audit, open web dashboard, voluntarily End/Resume Logging).
+  - Unclean-kill detection & voluntary End Logging button both alert your partner immediately.
+- **First-Time Readiness Audit** (`audit_scanner.py`): Read-only scan of dual-boot/EFI/disk entries, VMs/WSL/Docker, installed browsers, VPN/proxy/torrent tools, and OS accounts.
 
-## Quick Start (Dev / Local Testing)
+## One-Command Install
 
+### Linux (Debian/Ubuntu/Mint/Pop!_OS/etc.)
 ```bash
-# 1. Start the logger daemon
+sudo bash desktop/install_linux.sh
+```
+Uninstall (notifies partner before removing):
+```bash
+sudo bash desktop/uninstall_linux.sh
+```
+
+### Windows (Run as Administrator)
+Double-click or run from an elevated Command Prompt:
+```bat
+desktop\install_windows.bat
+```
+Uninstall (notifies partner before removing):
+```bat
+desktop\uninstall_windows.bat
+```
+
+## Manual / Dev Run
+```bash
+pip install -r desktop/requirements.txt
 python3 -m desktop.logger_daemon
-
-# 2. Open the minimal desktop UI (link account, run onboarding audit, or open dashboard)
 python3 -m desktop.app_ui
-
-# 3. Load passive browser extension (v2.0.0)
-#    Chromium/Brave/Edge: chrome://extensions -> Load unpacked -> ./extension-chromium
-#    Firefox: about:debugging -> Load Temporary Add-on -> ./extension-chromium-firefox/manifest.json
 ```
