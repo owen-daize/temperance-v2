@@ -153,6 +153,12 @@ def sync_queued_events() -> int:
         if resp.status_code == 200:
             if events:
                 store.delete_events([e["id"] for e in events])
+            try:
+                data = resp.json()
+                if isinstance(data.get("exempt_apps"), list):
+                    store.set_exempt_apps(data["exempt_apps"])
+            except Exception:
+                pass
             store.set_setting("last_sync_at", store.utc_now_iso())
             store.set_setting("last_sync_status", "ok")
             return len(events)
@@ -161,6 +167,78 @@ def sync_queued_events() -> int:
         store.set_setting("last_sync_status", str(e)[:120])
         logger.debug("Sync failed: %s", e)
     return 0
+
+
+def fetch_remote_exemptions() -> tuple[bool, list[dict[str, Any]], str]:
+    """Pull current app exemptions from GET /api/v2/exemptions and cache locally."""
+    api_url, api_key = _get_api_creds()
+    if not api_key:
+        return False, store.get_exempt_apps(), "Device not linked yet"
+    try:
+        resp = requests.get(
+            f"{api_url}/api/v2/exemptions",
+            headers={"x-api-key": api_key},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            items = resp.json().get("exemptions", [])
+            if isinstance(items, list):
+                store.set_exempt_apps(items)
+                return True, items, ""
+        return False, store.get_exempt_apps(), f"HTTP {resp.status_code}"
+    except Exception as e:
+        return False, store.get_exempt_apps(), str(e)
+
+
+def add_remote_exemption(
+    app_identifier: str,
+    display_name: str = "",
+    reason: str = "",
+) -> dict[str, Any]:
+    """Add an app exemption (immediately notifies accountability partner)."""
+    api_url, api_key = _get_api_creds()
+    if not api_key:
+        return {"ok": False, "error": "Link this device to your Temperance account first so your partner can be notified."}
+    plat = "windows" if IS_WINDOWS else "linux"
+    try:
+        resp = requests.post(
+            f"{api_url}/api/v2/exemptions",
+            headers={"x-api-key": api_key, "Content-Type": "application/json"},
+            json={
+                "app_identifier": app_identifier.strip(),
+                "display_name": (display_name or app_identifier).strip(),
+                "platform": plat,
+                "reason": reason.strip(),
+            },
+            timeout=15,
+        )
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            fetch_remote_exemptions()
+            return data
+        return {"ok": False, "error": data.get("error", f"HTTP {resp.status_code}")}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def remove_remote_exemption(exemption_id: int) -> dict[str, Any]:
+    """Remove an app exemption (notifies accountability partner)."""
+    api_url, api_key = _get_api_creds()
+    if not api_key:
+        return {"ok": False, "error": "Device not linked"}
+    try:
+        resp = requests.delete(
+            f"{api_url}/api/v2/exemptions?id={int(exemption_id)}",
+            headers={"x-api-key": api_key},
+            timeout=15,
+        )
+        data = resp.json()
+        if resp.status_code == 200 and data.get("ok"):
+            fetch_remote_exemptions()
+            return data
+        return {"ok": False, "error": data.get("error", f"HTTP {resp.status_code}")}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +394,8 @@ def _run_window_logger() -> None:
         app_name, title = key
         if not app_name and not title:
             return
+        if store.is_app_exempt(app_name, title):
+            return
         store.enqueue_event(
             "app_session",
             app_name=app_name,
@@ -346,7 +426,8 @@ def _run_window_logger() -> None:
             app_name, title = current_key
             now = time.time()
             if (
-                (now - last_ocr_ts) >= IN_APP_OCR_COOLDOWN_SEC
+                not store.is_app_exempt(app_name, title)
+                and (now - last_ocr_ts) >= IN_APP_OCR_COOLDOWN_SEC
                 and screen_ocr.should_ocr_window(app_name, title)
             ):
                 last_ocr_ts = now
@@ -461,6 +542,9 @@ def _check_unlogged_browsers() -> None:
         firefox_ok = (now - _extension_heartbeats.get("firefox", 0.0)) < EXTENSION_TIMEOUT_SEC
 
     for proc_name, pids in running.items():
+        if store.is_app_exempt(proc_name):
+            _browser_warned_at.pop(proc_name, None)
+            continue
         if proc_name in (_FIREFOX_PROCS_LINUX | _FIREFOX_PROCS_WIN):
             satisfied = firefox_ok
         elif proc_name in (_CHROMIUM_PROCS_LINUX | _CHROMIUM_PROCS_WIN):

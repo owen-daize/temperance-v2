@@ -35,15 +35,16 @@ async function send(to: string, subject: string, html: string) {
 // ── Email templates ─────────────────────────────────────────────────────────
 
 function wrap(body: string): string {
+  const baseUrl = (process.env.NEXT_PUBLIC_APP_URL || "https://temperance-app.vercel.app").replace(/\/$/, "");
   return `
     <div style="font-family: Georgia, 'EB Garamond', serif; max-width: 560px; margin: 0 auto; padding: 32px 24px;">
       <div style="text-align: center; margin-bottom: 24px;">
-        <span style="font-size: 1.8em; color: #c9a84c;">&#10013;</span>
-        <h1 style="margin: 4px 0 0; font-size: 1.4em; color: #1a1a2e; letter-spacing: 0.05em;">Temperance</h1>
+        <img src="${baseUrl}/icon-192.png" alt="Temperance" width="44" height="44" style="display: block; margin: 0 auto 8px; border-radius: 10px;" />
+        <h1 style="margin: 0; font-size: 1.4em; color: #1a1a2e; letter-spacing: 0.05em;">Temperance</h1>
       </div>
       ${body}
       <div style="margin-top: 32px; padding-top: 16px; border-top: 1px solid #e8e0d0; text-align: center; font-size: 0.8em; color: #aaa;">
-        Temperance &mdash; Accountability &amp; Content Monitoring
+        Temperance &mdash; Daily AI Accountability
       </div>
     </div>
   `;

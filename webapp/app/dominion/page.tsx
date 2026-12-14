@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
 
 export default function DominionPage() {
   const router = useRouter();
@@ -20,7 +21,7 @@ export default function DominionPage() {
           onClick={() => router.push("/")}
           style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
         >
-          <span style={{ fontSize: "1.4em", color: "var(--gold)" }}>&#10013;</span>
+          <TemperanceLogo size={28} />
           <span style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>Temperance</span>
         </div>
         <div className="nav-buttons" style={{ display: "flex", gap: 12 }}>

@@ -214,6 +214,10 @@ class WebSyncClient(private val config: ConfigRepository) {
 
     // ── Temperance v2 Daily Logging & Audit Endpoints ────────────────────────
 
+    @Volatile
+    var cachedExemptPackages: Set<String> = emptySet()
+        private set
+
     suspend fun ingestV2Events(
         events: List<Map<String, Any?>>,
         clientVersion: String = "2.0.0",
@@ -233,10 +237,62 @@ class WebSyncClient(private val config: ConfigRepository) {
                 .post(body)
                 .applyAuth()
                 .build()
-            http.newCall(req).execute().use { it.isSuccessful }
+            http.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val respText = resp.body?.string() ?: ""
+                    try {
+                        val map = moshi.adapter(Map::class.java).fromJson(respText) as? Map<*, *>
+                        val exemptList = map?.get("exempt_apps") as? List<*>
+                        if (exemptList != null) {
+                            cachedExemptPackages = exemptList.mapNotNull { item ->
+                                (item as? Map<*, *>)?.get("app_identifier")?.toString()?.trim()?.lowercase()
+                            }.filter { it.isNotBlank() }.toSet()
+                        }
+                    } catch (_: Exception) {}
+                }
+                resp.isSuccessful
+            }
         } catch (e: Exception) {
             Log.w(TAG, "ingestV2Events failed", e)
             false
+        }
+    }
+
+    suspend fun addAppExemption(
+        packageName: String,
+        displayName: String = packageName,
+        reason: String = "",
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        if (config.webSyncToken.isNullOrBlank()) {
+            return@withContext Pair(false, "Device not linked yet")
+        }
+        try {
+            val payload = mapOf(
+                "app_identifier" to packageName.trim(),
+                "display_name" to displayName.trim().ifBlank { packageName.trim() },
+                "platform" to "android",
+                "reason" to reason.trim(),
+            )
+            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+            val body = moshi.adapter<Map<String, Any?>>(mapType)
+                .toJson(payload).toRequestBody(JSON)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/v2/exemptions")
+                .post(body)
+                .applyAuth()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val text = resp.body?.string() ?: ""
+                if (resp.isSuccessful) {
+                    cachedExemptPackages = cachedExemptPackages + packageName.trim().lowercase()
+                    Pair(true, "Exempted & partner notified")
+                } else {
+                    Pair(false, "HTTP ${resp.code}: $text")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "addAppExemption failed", e)
+            Pair(false, e.message ?: "Failed to add exemption")
         }
     }
 

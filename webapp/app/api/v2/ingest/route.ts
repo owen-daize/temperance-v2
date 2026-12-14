@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiKeyFromRequest, deviceFromApiKey } from "@/lib/auth";
-import { ensureDb, execute } from "@/lib/db";
+import { ensureDb, execute, queryAll } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 
 const VALID_EVENT_TYPES = new Set([
@@ -64,9 +64,24 @@ export async function POST(req: NextRequest) {
       [now, platform, clientVersion, device.id]
     );
 
+    // Fetch active app exemptions for this device's platform so loggers stay in sync
+    const exemptRows = await queryAll(
+      `SELECT id, app_identifier, display_name, platform, reason
+       FROM app_exemptions
+       WHERE user_id = ? AND (platform = 'all' OR platform = ?)`,
+      [device.user_id, platform || "all"]
+    );
+    const exemptApps = exemptRows.map((r) => ({
+      id: Number(r.id),
+      app_identifier: String(r.app_identifier),
+      display_name: String(r.display_name),
+      platform: String(r.platform),
+      reason: String(r.reason || ""),
+    }));
+
     const rawEvents = Array.isArray(body?.events) ? body.events : [];
     if (rawEvents.length === 0) {
-      return NextResponse.json({ ok: true, ingested: 0 });
+      return NextResponse.json({ ok: true, ingested: 0, exempt_apps: exemptApps });
     }
 
     // Cap batch size per request to prevent abuse
@@ -117,7 +132,7 @@ export async function POST(req: NextRequest) {
       await client.batch(stmts, "write");
     }
 
-    return NextResponse.json({ ok: true, ingested: stmts.length });
+    return NextResponse.json({ ok: true, ingested: stmts.length, exempt_apps: exemptApps });
   } catch (err: any) {
     console.error("POST /api/v2/ingest error:", err);
     return NextResponse.json({ error: err?.message || "Ingest failed" }, { status: 500 });

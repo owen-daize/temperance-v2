@@ -2,6 +2,7 @@
 
 import { Suspense, useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
 
 export default function LoginPage() {
   return (
@@ -9,7 +10,7 @@ export default function LoginPage() {
       <div style={pageStyle}>
         <div style={cardStyle}>
           <div style={{ textAlign: "center" }}>
-            <div style={{ fontSize: "2em", color: "#c9a84c" }}>&#10013;</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><TemperanceLogo size={44} /></div>
             <h1 style={{ fontSize: "1.4em", color: "var(--text)", margin: "8px 0 16px" }}>Temperance</h1>
             <p style={{ color: "var(--text-muted)" }}>Loading...</p>
           </div>
@@ -142,7 +143,7 @@ function LoginContent() {
       <div style={pageStyle}>
         <div style={cardStyle}>
           <div style={{ textAlign: "center", marginBottom: 24 }}>
-            <div style={{ fontSize: "2em", color: "#c9a84c" }}>&#10013;</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><TemperanceLogo size={44} /></div>
             <h1 style={{ fontSize: "1.4em", color: "var(--text)", margin: "8px 0 4px" }}>Verify Your Email</h1>
             <p style={{ color: "var(--text-muted)", fontSize: "0.9em" }}>
               We sent a 6-digit code to <strong>{email}</strong>
@@ -207,7 +208,7 @@ function LoginContent() {
         </div>
 
         <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ fontSize: "2em", color: "#c9a84c" }}>&#10013;</div>
+          <div style={{ display: "flex", justifyContent: "center" }}><TemperanceLogo size={44} /></div>
           <h1 style={{ fontSize: "1.5em", color: "var(--text)", margin: "8px 0 4px" }}>Temperance</h1>
           <p style={{ color: "var(--text-muted)", fontSize: "0.9em" }}>
             {isRegister ? "Create your account" : "Sign in to your account"}

@@ -1,17 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Gold cross — the Temperance app icon.
-     Centered in the 108dp adaptive-icon safe zone (72dp inset from edges). -->
+<!-- Temperance Equilibrium Horizon emblem (centered inside 108dp adaptive safe zone). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Vertical bar of cross -->
+    <!-- Open equilibrium halo arc -->
     <path
-        android:fillColor="#c9a84c"
-        android:pathData="M50,28 L58,28 L58,80 L50,80 Z" />
-    <!-- Horizontal bar of cross -->
+        android:pathData="M65.39,40.42 A18.5,18.5 0 1,1 42.61,40.42"
+        android:strokeColor="#d8b85c"
+        android:strokeWidth="3.3"
+        android:strokeLineCap="round" />
+    <!-- True-north poised chevron -->
     <path
-        android:fillColor="#c9a84c"
-        android:pathData="M36,42 L72,42 L72,50 L36,50 Z" />
+        android:pathData="M45.5,53.5 L54.0,38.2 L62.5,53.5"
+        android:strokeColor="#e2c36b"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Level balance beam -->
+    <path
+        android:pathData="M43.0,60.2 L65.0,60.2"
+        android:strokeColor="#d8b85c"
+        android:strokeWidth="3.3"
+        android:strokeLineCap="round" />
+    <!-- Fulcrum anchor point -->
+    <path
+        android:fillColor="#d8b85c"
+        android:pathData="M54.0,64.2 A2.6,2.6 0 1,0 54.0,69.4 A2.6,2.6 0 1,0 54.0,64.2 Z" />
 </vector>

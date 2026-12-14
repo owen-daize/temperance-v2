@@ -2,7 +2,15 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Temperance",
-  description: "Free accountability and content monitoring for Linux, Windows, and Android",
+  description: "Daily AI accountability and activity review for Linux, Windows, and Android",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: "/apple-touch-icon.png",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

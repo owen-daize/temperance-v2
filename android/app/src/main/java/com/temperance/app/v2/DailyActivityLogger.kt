@@ -44,6 +44,11 @@ class DailyActivityLogger(
         if (isStoppedByUser) return
         val now = System.currentTimeMillis()
         val pkg = snapshot.packageName
+        val pkgLower = pkg.lowercase()
+        // Respect user-configured app exemptions synced from /api/v2/exemptions (partner already notified)
+        if (webSync.cachedExemptPackages.any { ex -> pkgLower == ex || (ex.length >= 4 && pkgLower.contains(ex)) }) {
+            return
+        }
         val url = snapshot.url?.trim()?.take(400)
         val domain = extractDomain(url)
 

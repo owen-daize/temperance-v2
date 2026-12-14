@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
 
 interface Invite {
   id: number;
@@ -82,7 +83,7 @@ export default function InviteClient({ user, invites: initialInvites, inviteEmai
       <div style={pageStyle}>
         <div style={cardStyle}>
           <div style={{ textAlign: "center", marginBottom: 24 }}>
-            <div style={{ fontSize: "2em", color: "#c9a84c" }}>&#10013;</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><TemperanceLogo size={44} /></div>
             <h1 style={{ fontSize: "1.4em", color: "var(--text)", margin: "8px 0 4px" }}>Partner Invite</h1>
             <p style={{ color: "var(--text-muted)", fontSize: "0.95em", marginTop: 8 }}>
               You&apos;ve been invited to be an accountability partner on Temperance.
@@ -137,7 +138,7 @@ export default function InviteClient({ user, invites: initialInvites, inviteEmai
         </div>
 
         <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <div style={{ fontSize: "2em", color: "#c9a84c" }}>&#10013;</div>
+          <div style={{ display: "flex", justifyContent: "center" }}><TemperanceLogo size={44} /></div>
           <h1 style={{ fontSize: "1.4em", color: "var(--text)", margin: "8px 0 4px" }}>Partner Invites</h1>
           <p style={{ color: "var(--text-muted)", fontSize: "0.9em" }}>
             Signed in as <strong style={{ color: "var(--text)" }}>{user.email}</strong>

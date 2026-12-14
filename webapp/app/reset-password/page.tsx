@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
 
 export default function ResetPasswordPage() {
   return (
@@ -96,7 +97,7 @@ function ResetPasswordForm() {
         </div>
 
         <div style={{ textAlign: "center", marginBottom: 28 }}>
-          <div style={{ fontSize: "2em", color: "#c9a84c" }}>&#10013;</div>
+          <div style={{ display: "flex", justifyContent: "center" }}><TemperanceLogo size={44} /></div>
           <h1 style={{ fontSize: "1.4em", color: "var(--text)", margin: "8px 0 4px" }}>
             {token ? "Set New Password" : "Reset Password"}
           </h1>

@@ -58,6 +58,9 @@ fun DashboardScreen(app: TemperanceApplication) {
     var busy by remember { mutableStateOf(false) }
     var showStopDialog by remember { mutableStateOf(false) }
     var stopReason by remember { mutableStateOf("") }
+    var showExemptDialog by remember { mutableStateOf(false) }
+    var exemptPkg by remember { mutableStateOf("") }
+    var exemptReason by remember { mutableStateOf("") }
 
     val a11yConnected = TemperanceAccessibilityService.current != null
     val linked = !app.config.webSyncToken.isNullOrBlank()
@@ -151,6 +154,16 @@ fun DashboardScreen(app: TemperanceApplication) {
 
             Spacer(Modifier.height(10.dp))
 
+            OutlinedButton(
+                enabled = !busy,
+                onClick = { showExemptDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Exempt an App (Notifies Partner)")
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             if (!isStopped) {
                 OutlinedButton(
                     enabled = !busy,
@@ -232,6 +245,60 @@ fun DashboardScreen(app: TemperanceApplication) {
             },
             dismissButton = {
                 TextButton(onClick = { showStopDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showExemptDialog) {
+        AlertDialog(
+            onDismissRequest = { showExemptDialog = false },
+            title = { Text("Exempt an App") },
+            text = {
+                Column {
+                    Text(
+                        "Exempted apps skip text & OCR capture. Your accountability partner will be notified immediately.",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = exemptPkg,
+                        onValueChange = { exemptPkg = it },
+                        label = { Text("App name or package (e.g. com.bank.app)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = exemptReason,
+                        onValueChange = { exemptReason = it },
+                        label = { Text("Optional reason for partner") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pkg = exemptPkg.trim()
+                        if (pkg.isBlank()) return@TextButton
+                        showExemptDialog = false
+                        busy = true
+                        scope.launch {
+                            val (ok, msg) = webSync.addAppExemption(pkg, pkg, exemptReason)
+                            statusMessage = if (ok) "Exempted $pkg — partner notified." else "Failed: $msg"
+                            exemptPkg = ""
+                            exemptReason = ""
+                            busy = false
+                        }
+                    },
+                ) {
+                    Text("Exempt & Notify Partner")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExemptDialog = false }) {
                     Text("Cancel")
                 }
             },

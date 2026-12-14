@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
 
 export const dynamic = "force-dynamic";
 
@@ -41,9 +42,9 @@ export default async function DownloadPage() {
               textDecoration: "none",
             }}
           >
-            <span style={{ fontSize: "1.4em", color: "var(--gold)" }}>&#10013;</span>
+            <TemperanceLogo size={30} />
             <span style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>
-              Temperance v2
+              Temperance
             </span>
           </Link>
 

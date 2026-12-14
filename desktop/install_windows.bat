@@ -19,11 +19,12 @@ set "INSTALL_DIR=%ProgramData%\TemperanceV2"
 set "DATA_DIR=%INSTALL_DIR%\data"
 
 echo Installing Temperance v2 to %INSTALL_DIR%...
-mkdir "%INSTALL_DIR%\desktop" 2>nul
+mkdir "%INSTALL_DIR%\desktop\assets" 2>nul
 mkdir "%DATA_DIR%" 2>nul
 
 xcopy /Y /Q "%SCRIPT_DIR%*.py" "%INSTALL_DIR%\desktop\" >nul
 copy /Y "%SCRIPT_DIR%requirements.txt" "%INSTALL_DIR%\desktop\requirements.txt" >nul
+if exist "%SCRIPT_DIR%assets" xcopy /Y /Q /E "%SCRIPT_DIR%assets\*" "%INSTALL_DIR%\desktop\assets\" >nul
 
 REM Allow signed-in user to read/write the shared data dir for app_ui.py
 icacls "%DATA_DIR%" /grant "BUILTIN\Users:(OI)(CI)M" /T /Q >nul
@@ -60,8 +61,8 @@ schtasks /Create /F /TN "TemperanceV2Logger" /TR "\"%INSTALL_DIR%\run_daemon.bat
 REM Start daemon immediately
 start "" /B "%INSTALL_DIR%\run_daemon.bat"
 
-REM Create Desktop shortcut for minimal status/setup UI
-powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut([Environment]::GetFolderPath('CommonDesktopDirectory') + '\Temperance v2.lnk'); $s.TargetPath='%INSTALL_DIR%\TemperanceV2.bat'; $s.WorkingDirectory='%INSTALL_DIR%'; $s.Save()"
+REM Create Desktop shortcut for sleek status/setup UI with consistent app icon
+powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut([Environment]::GetFolderPath('CommonDesktopDirectory') + '\Temperance.lnk'); $s.TargetPath='%INSTALL_DIR%\TemperanceV2.bat'; $s.WorkingDirectory='%INSTALL_DIR%'; $s.IconLocation='%INSTALL_DIR%\desktop\assets\temperance.ico'; $s.Save()"
 
 echo.
 echo Temperance v2 installed and running!

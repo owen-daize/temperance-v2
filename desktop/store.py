@@ -170,3 +170,42 @@ def pending_count() -> int:
     with get_conn() as conn:
         row = conn.execute("SELECT COUNT(*) AS c FROM event_queue").fetchone()
         return int(row["c"]) if row else 0
+
+
+def get_exempt_apps() -> list[dict[str, Any]]:
+    raw = get_setting("exempt_apps_json", "[]")
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def set_exempt_apps(items: list[dict[str, Any]]) -> None:
+    set_setting("exempt_apps_json", json.dumps(items))
+
+
+def _norm_app(name: str) -> str:
+    n = (name or "").strip().lower()
+    if n.endswith(".exe"):
+        n = n[:-4]
+    return n
+
+
+def is_app_exempt(app_name: str | None, title: str | None = None) -> bool:
+    norm_proc = _norm_app(app_name or "")
+    norm_title = (title or "").strip().lower()
+    if not norm_proc and not norm_title:
+        return False
+    for item in get_exempt_apps():
+        ident = _norm_app(str(item.get("app_identifier", "")))
+        disp = _norm_app(str(item.get("display_name", "")))
+        if not ident and not disp:
+            continue
+        if norm_proc and (norm_proc == ident or norm_proc == disp):
+            return True
+        if ident and len(ident) >= 3 and norm_proc and ident in norm_proc:
+            return True
+        if disp and len(disp) >= 4 and norm_title and disp in norm_title:
+            return True
+    return False

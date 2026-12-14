@@ -27,8 +27,15 @@ if command -v apt-get >/dev/null 2>&1; then
   apt-get install -y -qq python3-venv python3-tk xdotool libnotify-bin >/dev/null || true
 fi
 
-mkdir -p "$INSTALL_DIR/desktop" "$DATA_DIR"
+mkdir -p "$INSTALL_DIR/desktop/assets" "$DATA_DIR"
 cp -r "$SCRIPT_DIR/"*.py "$SCRIPT_DIR/requirements.txt" "$INSTALL_DIR/desktop/"
+if [[ -d "$SCRIPT_DIR/assets" ]]; then
+  cp -r "$SCRIPT_DIR/assets/"* "$INSTALL_DIR/desktop/assets/"
+  mkdir -p /usr/share/icons/hicolor/256x256/apps /usr/share/icons/hicolor/scalable/apps
+  cp -f "$SCRIPT_DIR/assets/temperance-256.png" /usr/share/icons/hicolor/256x256/apps/temperance.png || true
+  cp -f "$SCRIPT_DIR/assets/temperance.svg" /usr/share/icons/hicolor/scalable/apps/temperance.svg || true
+  gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
 chown -R root:"$TARGET_USER" "$DATA_DIR"
 chmod 775 "$DATA_DIR"
 
@@ -62,9 +69,11 @@ EOF
 
 cat > /usr/share/applications/temperance-v2.desktop <<EOF
 [Desktop Entry]
-Name=Temperance v2
+Name=Temperance
 Comment=Daily AI Accountability Logger & Readiness Audit
 Exec=env TEMPERANCE_V2_DATA_DIR=$DATA_DIR $INSTALL_DIR/venv/bin/python -m desktop.app_ui
+Icon=temperance
+StartupWMClass=Temperance
 Terminal=false
 Type=Application
 Categories=Utility;

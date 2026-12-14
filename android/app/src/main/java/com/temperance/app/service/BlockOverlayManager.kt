@@ -63,11 +63,11 @@ object BlockOverlayManager {
             setPadding(64, 64, 64, 64)
         }
 
-        // Maltese cross (matches desktop)
+        // Temperance equilibrium emblem marker
         val cross = TextView(context).apply {
-            text = "\u2720"
-            textSize = 48f
-            setTextColor(Color.parseColor("#c9a84c"))
+            text = "\u25C8"
+            textSize = 44f
+            setTextColor(Color.parseColor("#d8b85c"))
             gravity = Gravity.CENTER
         }
 

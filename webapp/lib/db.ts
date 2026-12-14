@@ -335,7 +335,7 @@ async function initDb(client: Client) {
       user_id                  INTEGER PRIMARY KEY REFERENCES users(id),
       strictness_level         TEXT NOT NULL DEFAULT 'moderate',
       enabled_categories       TEXT NOT NULL DEFAULT '["adult"]',
-      ai_tier                  TEXT NOT NULL DEFAULT 'byok',
+      ai_tier                  TEXT NOT NULL DEFAULT 'managed',
       byok_provider            TEXT NOT NULL DEFAULT 'gemini',
       byok_model               TEXT,
       byok_base_url            TEXT,
@@ -358,6 +358,19 @@ async function initDb(client: Client) {
       created_at     TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_v2_audits_user ON onboarding_audits(user_id, device_id);
+
+    CREATE TABLE IF NOT EXISTS app_exemptions (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id        INTEGER NOT NULL REFERENCES users(id),
+      app_identifier TEXT NOT NULL,
+      display_name   TEXT NOT NULL,
+      platform       TEXT NOT NULL DEFAULT 'all',
+      reason         TEXT NOT NULL DEFAULT '',
+      created_by     INTEGER NOT NULL REFERENCES users(id),
+      created_at     TEXT NOT NULL,
+      UNIQUE(user_id, app_identifier, platform)
+    );
+    CREATE INDEX IF NOT EXISTS idx_v2_exemptions_user ON app_exemptions(user_id);
   `);
 
   // Migrations — add columns that may be missing from older databases

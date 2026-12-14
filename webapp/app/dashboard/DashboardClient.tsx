@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
+import { StrictnessComparison } from "@/components/StrictnessComparison";
 
 interface Device {
   id: number;
@@ -83,6 +85,16 @@ interface ContextRule {
   created_by_role: string;
   author_email: string;
   created_at: string;
+}
+
+interface AppExemption {
+  id: number;
+  app_identifier: string;
+  display_name: string;
+  platform: string;
+  reason: string;
+  created_at: string;
+  high_risk?: boolean;
 }
 
 interface AuditRecord {
@@ -250,6 +262,18 @@ export default function DashboardClient({
   const [pushSubs, setPushSubs] = useState<any[]>([]);
   const [pushMsg, setPushMsg] = useState("");
 
+  // App / Program Exemptions state
+  const [exemptions, setExemptions] = useState<AppExemption[]>([]);
+  const [exemptAppInput, setExemptAppInput] = useState("");
+  const [exemptPlatform, setExemptPlatform] = useState("all");
+  const [exemptReason, setExemptReason] = useState("");
+  const [exemptSaving, setExemptSaving] = useState(false);
+  const [exemptMsg, setExemptMsg] = useState("");
+
+  // Progressive disclosure & new-user onboarding checklist
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  const [showAdvancedPolicy, setShowAdvancedPolicy] = useState(false);
+
   const viewParam = isPartnerView && selectedMonitoredUserId ? `?viewUser=${selectedMonitoredUserId}` : "";
 
   const loadReports = useCallback(async () => {
@@ -297,12 +321,58 @@ export default function DashboardClient({
   }, [viewParam]);
 
   const loadAudits = useCallback(async () => {
-    const res = await fetch(`/api/v2/audit${viewParam}`);
-    if (res.ok) {
-      const d = await res.json();
+    const [aRes, eRes] = await Promise.all([
+      fetch(`/api/v2/audit${viewParam}`),
+      fetch(`/api/v2/exemptions${viewParam}`),
+    ]);
+    if (aRes.ok) {
+      const d = await aRes.json();
       setAudits(d.audits || []);
     }
+    if (eRes.ok) {
+      const d = await eRes.json();
+      setExemptions(d.exemptions || []);
+    }
   }, [viewParam]);
+
+  async function handleAddExemption(e: React.FormEvent) {
+    e.preventDefault();
+    if (!exemptAppInput.trim()) return;
+    setExemptSaving(true);
+    setExemptMsg("");
+    try {
+      const res = await fetch("/api/v2/exemptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app_identifier: exemptAppInput.trim(),
+          display_name: exemptAppInput.trim(),
+          platform: exemptPlatform,
+          reason: exemptReason.trim(),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setExemptMsg(`Error: ${d.error || "Could not add exemption"}`);
+      } else {
+        setExemptAppInput("");
+        setExemptReason("");
+        setExemptMsg("App exempted — your accountability partner has been notified immediately.");
+        await loadAudits();
+      }
+    } finally {
+      setExemptSaving(false);
+    }
+  }
+
+  async function handleRemoveExemption(id: number, name: string) {
+    setExemptMsg("");
+    const res = await fetch(`/api/v2/exemptions?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setExemptMsg(`Removed exemption for "${name}" — your partner has been notified.`);
+      await loadAudits();
+    }
+  }
 
   const loadNotifications = useCallback(async () => {
     const [nRes, pRes] = await Promise.all([
@@ -636,7 +706,7 @@ export default function DashboardClient({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span style={{ fontSize: "1.5em", color: "var(--gold)" }}>&#10013;</span>
+            <TemperanceLogo size={32} />
             <div>
               <div style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>
                 Temperance{" "}
@@ -739,6 +809,123 @@ export default function DashboardClient({
 
       {/* ── Main Content ─────────────────────────────────────── */}
       <main style={{ maxWidth: 1120, margin: "0 auto", padding: "28px 24px 64px" }}>
+        {/* New-User Quick-Start Setup Checklist */}
+        {!isPartnerView && !onboardingDismissed && (!partner?.email || devices.length === 0) && (() => {
+          const steps = [
+            {
+              done: true,
+              title: "1. Account & Managed Gemini AI Ready",
+              desc: "Gemini daily review is active by default — zero API key setup needed.",
+              actionLabel: null as string | null,
+              onAction: () => {},
+            },
+            {
+              done: Boolean(partner?.email),
+              title: "2. Connect an Accountability Partner",
+              desc: partner?.email
+                ? `Connected with ${partner.email}.`
+                : "Invite someone you trust so daily reports and alerts are shared transparently.",
+              actionLabel: partner?.email ? null : "Invite Partner",
+              onAction: () => setTab("settings"),
+            },
+            {
+              done: devices.length > 0,
+              title: "3. Install & Link Your First Device",
+              desc:
+                devices.length > 0
+                  ? `${devices.length} device(s) linked.`
+                  : "Download the lightweight Linux, Windows, or Android logger and sign in once.",
+              actionLabel: devices.length > 0 ? null : "Download Logger",
+              onAction: () => router.push("/download"),
+            },
+            {
+              done: Boolean(policy),
+              title: "4. Choose Strictness & Report Time",
+              desc: `Currently set to ${policy?.strictness_level || "moderate"} at ${formatHourLabel(
+                Number(policy?.report_hour ?? 22)
+              )}. Customize anytime.`,
+              actionLabel: "Review Settings",
+              onAction: () => setTab("policy"),
+            },
+          ];
+          const doneCount = steps.filter((s) => s.done).length;
+          return (
+            <div
+              style={{
+                ...cardStyle,
+                marginBottom: 22,
+                borderColor: "var(--gold)",
+                background: "var(--bg-card)",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: 12,
+                  marginBottom: 14,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: "0.78em", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--gold)", fontWeight: 600 }}>
+                    Quick-Start Setup ({doneCount} of 4 Ready)
+                  </div>
+                  <h2 style={{ margin: "4px 0 2px", fontWeight: 400, fontSize: "1.35em" }}>
+                    Welcome to Temperance — Finish Setting Up in Minutes
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setOnboardingDismissed(true)}
+                  style={{ ...subtleBtnStyle, fontSize: "0.82em", padding: "4px 10px" }}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                  gap: 12,
+                }}
+              >
+                {steps.map((s) => (
+                  <div
+                    key={s.title}
+                    style={{
+                      padding: 14,
+                      borderRadius: 10,
+                      border: s.done ? "1px solid rgba(22,163,74,0.35)" : "1px solid var(--border)",
+                      background: s.done ? "rgba(22,163,74,0.05)" : "var(--bg)",
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      gap: 10,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.95em", color: s.done ? "#15803d" : "var(--text)" }}>
+                        {s.done ? "✓ " : ""}{s.title}
+                      </div>
+                      <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 4, lineHeight: 1.45 }}>
+                        {s.desc}
+                      </div>
+                    </div>
+                    {s.actionLabel && (
+                      <button
+                        onClick={s.onAction}
+                        style={{ ...primaryBtnStyle, padding: "6px 12px", fontSize: "0.86em", alignSelf: "flex-start" }}
+                      >
+                        {s.actionLabel}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {isPartnerView && monitoredUsers.length === 0 && (
           <div style={cardStyle}>
             <h2 style={{ marginTop: 0 }}>No Linked Accountability Users Yet</h2>
@@ -1143,259 +1330,59 @@ export default function DashboardClient({
                   );
                 })}
               </div>
+
+              {/* Click-to-open interactive sample daily log comparison */}
+              <StrictnessComparison activeTier={policy.strictness_level} />
             </div>
 
-            {/* Accountability Focus Areas (Vices) */}
-            <div style={cardStyle}>
-              <h2 style={{ marginTop: 0, fontWeight: 400 }}>Accountability Categories (Vices)</h2>
-              <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
-                Choose which areas the daily AI review should actively monitor alongside circumvention
-                detection. Turning off a previously enabled category immediately notifies your partner.
-              </p>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                  gap: 12,
-                  marginTop: 14,
-                }}
-              >
-                {viceCatalog.map((v) => {
-                  const activeList: string[] = Array.isArray(policy.enabled_categories)
-                    ? policy.enabled_categories
-                    : ["adult"];
-                  const checked = activeList.includes(v.id);
-                  return (
-                    <label
-                      key={v.id}
-                      style={{
-                        display: "flex",
-                        gap: 10,
-                        alignItems: "flex-start",
-                        padding: "12px 14px",
-                        borderRadius: 10,
-                        border: checked ? "1.5px solid var(--gold)" : "1px solid var(--border)",
-                        background: checked ? "rgba(201,168,76,0.07)" : "transparent",
-                        cursor: isPartnerView ? "default" : "pointer",
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={isPartnerView}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? Array.from(new Set([...activeList, v.id]))
-                            : activeList.filter((id) => id !== v.id);
-                          if (next.length > 0) {
-                            setPolicy({ ...policy, enabled_categories: next });
-                          }
-                        }}
-                        style={{ marginTop: 4 }}
-                      />
-                      <div>
-                        <div style={{ fontWeight: 600 }}>{v.label}</div>
-                        <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
-                          {v.description}
-                        </div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Dual-Tier AI Backend */}
+            {/* Essential Schedule & Default AI Engine */}
             {!isPartnerView && (
               <div style={cardStyle}>
-                <h2 style={{ marginTop: 0, fontWeight: 400 }}>AI Review Engine (Free BYOK vs. Managed)</h2>
+                <h2 style={{ marginTop: 0, fontWeight: 400 }}>Daily Report Schedule &amp; AI Engine</h2>
                 <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
-                  Use Temperance completely free by providing your own API key (encrypted at rest),
-                  or use the managed Gemini tier as your primary or fallback engine.
+                  Temperance uses <strong>Managed Gemini AI</strong> by default with zero API setup.
+                  Pick when you&apos;d like your daily report delivered, or expand{" "}
+                  <strong>Advanced Customization</strong> below if you want extra categories, custom prompts,
+                  or your own API key.
                 </p>
 
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
-                  <label style={radioCard(policy.ai_tier === "byok")}>
-                    <input
-                      type="radio"
-                      checked={policy.ai_tier === "byok"}
-                      onChange={() => setPolicy({ ...policy, ai_tier: "byok" })}
-                    />{" "}
-                    <strong>Free — Bring Your Own API Key</strong>
-                    <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 4 }}>
-                      Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, or Custom (Ollama/vLLM/etc.).
-                    </div>
-                  </label>
-
-                  <label style={radioCard(policy.ai_tier === "managed")}>
-                    <input
-                      type="radio"
-                      checked={policy.ai_tier === "managed"}
-                      onChange={() => setPolicy({ ...policy, ai_tier: "managed" })}
-                    />{" "}
-                    <strong>Managed — Server Gemini</strong>
-                    <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 4 }}>
-                      Zero API setup — uses Temperance&apos;s server Gemini key.
-                    </div>
-                  </label>
-                </div>
-
-                {policy.ai_tier === "byok" && (() => {
-                  const activeProv =
-                    providerCatalog.find((p) => p.id === policy.byok_provider) ||
-                    providerCatalog[0];
-                  const modelList = activeProv?.models || [];
-                  const effectiveModel = policy.byok_model || activeProv?.defaultModel || "";
-                  return (
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 16 }}>
-                      <div>
-                        <label style={labelStyle}>Provider</label>
-                        <select
-                          value={policy.byok_provider}
-                          onChange={(e) => {
-                            const nextId = e.target.value;
-                            const nextProv = providerCatalog.find((p) => p.id === nextId);
-                            setPolicy({
-                              ...policy,
-                              byok_provider: nextId,
-                              byok_model: nextProv?.defaultModel || "",
-                            });
-                            setCustomModelMode(Boolean(nextProv?.requiresBaseUrl));
-                          }}
-                          style={inputStyle}
-                        >
-                          {providerCatalog.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label style={labelStyle}>Model</label>
-                        {modelList.length > 0 && !customModelMode ? (
-                          <select
-                            value={
-                              modelList.some((m) => m.id === effectiveModel)
-                                ? effectiveModel
-                                : "__custom__"
-                            }
-                            onChange={(e) => {
-                              if (e.target.value === "__custom__") {
-                                setCustomModelMode(true);
-                              } else {
-                                setPolicy({ ...policy, byok_model: e.target.value });
-                              }
-                            }}
-                            style={inputStyle}
-                          >
-                            {modelList.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.label}
-                              </option>
-                            ))}
-                            <option value="__custom__">Other / Custom model ID…</option>
-                          </select>
-                        ) : (
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <input
-                              value={policy.byok_model || ""}
-                              onChange={(e) => setPolicy({ ...policy, byok_model: e.target.value })}
-                              placeholder={activeProv?.defaultModel || "e.g. llama3.3:70b or model-id"}
-                              style={inputStyle}
-                            />
-                            {modelList.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCustomModelMode(false);
-                                  setPolicy({ ...policy, byok_model: activeProv?.defaultModel || "" });
-                                }}
-                                style={subtleBtnStyle}
-                              >
-                                List
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {activeProv?.requiresBaseUrl && (
-                        <div>
-                          <label style={labelStyle}>OpenAI-Compatible Base URL</label>
-                          <input
-                            value={policy.byok_base_url || ""}
-                            onChange={(e) => setPolicy({ ...policy, byok_base_url: e.target.value })}
-                            placeholder="https://api.together.xyz/v1 or http://host:11434/v1"
-                            style={inputStyle}
-                          />
-                        </div>
-                      )}
-
-                      <div>
-                        <label style={labelStyle}>
-                          API Key{" "}
-                          {policy.has_byok_api_key
-                            ? "(saved — enter new key to replace)"
-                            : activeProv?.requiresBaseUrl
-                            ? "(optional for local Ollama)"
-                            : ""}
-                        </label>
-                        <input
-                          type="password"
-                          value={byokKeyInput}
-                          onChange={(e) => setByokKeyInput(e.target.value)}
-                          placeholder={policy.has_byok_api_key ? "••••••••••••••••" : "Paste your API key"}
-                          style={inputStyle}
-                        />
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
-                  {(() => {
-                    const activeProv = providerCatalog.find(
-                      (p) => p.id === policy.byok_provider
-                    );
-                    const supportsSearch =
-                      policy.ai_tier === "managed" ||
-                      Boolean(activeProv?.supportsWebGrounding);
-                    return (
-                      <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer", opacity: supportsSearch ? 1 : 0.6 }}>
-                        <input
-                          type="checkbox"
-                          checked={policy.enable_web_grounding}
-                          onChange={(e) =>
-                            setPolicy({ ...policy, enable_web_grounding: e.target.checked })
-                          }
-                        />
-                        <span>
-                          <strong>Enable Web Search Grounding</strong>{" "}
-                          {supportsSearch
-                            ? "(Supported on Gemini, Claude, OpenAI, Grok, and OpenRouter)"
-                            : `(Not natively supported by ${activeProv?.label || policy.byok_provider} — ignored automatically)`}{" "}
-                          — lets the AI look up unfamiliar websites, obscure magazines, or media titles.
-                        </span>
-                      </label>
-                    );
-                  })()}
-
-                  {policy.ai_tier === "byok" && (
-                    <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={policy.managed_fallback_enabled}
-                        onChange={(e) =>
-                          setPolicy({ ...policy, managed_fallback_enabled: e.target.checked })
-                        }
-                      />
-                      <span>
-                        <strong>Use Managed Gemini as fallback</strong> if my BYOK key fails or runs
-                        out of quota (paid plan).
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: 10,
+                    border: "1px solid var(--border)",
+                    background: "var(--bg)",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 10,
+                    marginBottom: 16,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600 }}>
+                      Active Engine:{" "}
+                      <span style={{ color: "var(--gold)" }}>
+                        {policy.ai_tier === "managed"
+                          ? "Managed Gemini AI (Default — Ready Out of the Box)"
+                          : `Custom BYOK (${policy.byok_provider})`}
                       </span>
-                    </label>
+                    </div>
+                    <div style={{ fontSize: "0.86em", color: "var(--text-muted)", marginTop: 2 }}>
+                      {policy.ai_tier === "managed"
+                        ? "Automatic high-reasoning daily review + web search grounding enabled."
+                        : "Using your own encrypted API key. You can switch back to Managed Gemini anytime below."}
+                    </div>
+                  </div>
+                  {policy.ai_tier === "byok" && (
+                    <button
+                      type="button"
+                      onClick={() => setPolicy({ ...policy, ai_tier: "managed" })}
+                      style={subtleBtnStyle}
+                    >
+                      Switch Back to Default Gemini
+                    </button>
                   )}
                 </div>
 
@@ -1433,126 +1420,431 @@ export default function DashboardClient({
                   </div>
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                   <button onClick={handleSavePolicy} disabled={policySaving} style={primaryBtnStyle}>
-                    {policySaving ? "Saving…" : "Save Policy & AI Settings"}
+                    {policySaving ? "Saving…" : "Save Settings"}
                   </button>
                   {policyMsg && <span style={{ fontSize: "0.92em", color: "var(--text-muted)" }}>{policyMsg}</span>}
                 </div>
               </div>
             )}
 
-            {/* Custom Watch-Outs & Partner-Approved AI Memory */}
-            <div style={cardStyle}>
-              <h2 style={{ marginTop: 0, fontWeight: 400 }}>
-                Custom Watch-Outs &amp; Partner-Cleared AI Memory
-              </h2>
-              <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
-                Guide the daily AI reviewer with personal struggle triggers (<strong>Watch-Outs</strong>)
-                and partner-verified legitimate exceptions (<strong>Partner-Cleared</strong>).
-                Only the accountability partner can add Partner-Cleared exceptions.
-              </p>
-
-              {/* Existing Rules */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 10, margin: "16px 0 22px" }}>
-                {rules.length === 0 ? (
-                  <div style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
-                    No custom prompts or partner exceptions added yet.
+            {/* Collapsible Advanced Customization Drawer */}
+            <div style={{ border: "1px solid var(--border)", borderRadius: 12, background: "var(--bg-card)", overflow: "hidden" }}>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedPolicy((v) => !v)}
+                style={{
+                  width: "100%",
+                  padding: "16px 20px",
+                  background: "transparent",
+                  border: "none",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  cursor: "pointer",
+                  textAlign: "left",
+                  color: "var(--text)",
+                  fontFamily: "inherit",
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: "1.08em" }}>
+                    Advanced Customization{" "}
+                    <span style={{ fontSize: "0.78em", fontWeight: 400, color: "var(--text-muted)" }}>
+                      (Optional)
+                    </span>
                   </div>
-                ) : (
-                  rules.map((r) => (
+                  <div style={{ fontSize: "0.88em", color: "var(--text-muted)", marginTop: 2 }}>
+                    Additional vice categories ({(policy.enabled_categories || ["adult"]).length} active) &middot;{" "}
+                    Custom Watch-Outs &amp; Partner Memory ({rules.length}) &middot; Bring Your Own API Key (BYOK)
+                  </div>
+                </div>
+                <span style={{ color: "var(--gold)", fontSize: "1.1em" }}>
+                  {showAdvancedPolicy || isPartnerView ? "▲" : "▼"}
+                </span>
+              </button>
+
+              {(showAdvancedPolicy || isPartnerView) && (
+                <div style={{ padding: "4px 20px 22px", borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 20 }}>
+                  {/* Accountability Focus Areas (Vices) */}
+                  <div style={{ paddingTop: 14 }}>
+                    <h3 style={{ marginTop: 0, fontWeight: 500 }}>Accountability Categories (Vices)</h3>
+                    <p style={{ color: "var(--text-muted)", marginTop: -6, fontSize: "0.92em" }}>
+                      Adult content is enabled by default. Optionally enable monitoring for gambling,
+                      substances, compulsive shopping, doomscrolling, and more. Turning off a previously
+                      enabled category immediately notifies your partner.
+                    </p>
                     <div
-                      key={r.id}
                       style={{
-                        padding: "12px 14px",
-                        borderRadius: 8,
-                        border: "1px solid var(--border)",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "flex-start",
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
                         gap: 12,
+                        marginTop: 12,
                       }}
                     >
-                      <div>
-                        <span
-                          style={{
-                            fontSize: "0.72em",
-                            textTransform: "uppercase",
-                            letterSpacing: "0.06em",
-                            padding: "2px 8px",
-                            borderRadius: 10,
-                            background:
-                              r.rule_type === "approved_exception"
-                                ? "#ecfdf5"
-                                : r.rule_type === "watch_out"
-                                ? "#fef2f2"
-                                : "#eff6ff",
-                            color:
-                              r.rule_type === "approved_exception"
-                                ? "#166534"
-                                : r.rule_type === "watch_out"
-                                ? "#991b1b"
-                                : "#1e40af",
-                          }}
-                        >
-                          {r.rule_type.replace(/_/g, " ")}
-                        </span>{" "}
-                        <strong>{r.title}</strong>
-                        <div style={{ color: "var(--text-muted)", marginTop: 4, fontSize: "0.94em" }}>
-                          {r.instruction}
-                        </div>
-                        <div style={{ fontSize: "0.78em", color: "var(--text-light)", marginTop: 4 }}>
-                          Added by {r.created_by_role} ({r.author_email})
-                        </div>
+                      {viceCatalog.map((v) => {
+                        const activeList: string[] = Array.isArray(policy.enabled_categories)
+                          ? policy.enabled_categories
+                          : ["adult"];
+                        const checked = activeList.includes(v.id);
+                        return (
+                          <label
+                            key={v.id}
+                            style={{
+                              display: "flex",
+                              gap: 10,
+                              alignItems: "flex-start",
+                              padding: "12px 14px",
+                              borderRadius: 10,
+                              border: checked ? "1.5px solid var(--gold)" : "1px solid var(--border)",
+                              background: checked ? "rgba(201,168,76,0.07)" : "transparent",
+                              cursor: isPartnerView ? "default" : "pointer",
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isPartnerView}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? Array.from(new Set([...activeList, v.id]))
+                                  : activeList.filter((id) => id !== v.id);
+                                if (next.length > 0) {
+                                  setPolicy({ ...policy, enabled_categories: next });
+                                }
+                              }}
+                              style={{ marginTop: 4 }}
+                            />
+                            <div>
+                              <div style={{ fontWeight: 600 }}>{v.label}</div>
+                              <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                                {v.description}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Secondary BYOK & Grounding Engine Options */}
+                  {!isPartnerView && (
+                    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 18 }}>
+                      <h3 style={{ marginTop: 0, fontWeight: 500 }}>AI Engine &amp; Bring Your Own Key (BYOK)</h3>
+                      <p style={{ color: "var(--text-muted)", marginTop: -6, fontSize: "0.92em" }}>
+                        <strong>Managed Gemini</strong> is the recommended default. If you prefer to use
+                        your own API key (encrypted at rest) or choose another model provider, switch to BYOK below.
+                      </p>
+
+                      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
+                        <label style={radioCard(policy.ai_tier === "managed")}>
+                          <input
+                            type="radio"
+                            checked={policy.ai_tier === "managed"}
+                            onChange={() => setPolicy({ ...policy, ai_tier: "managed" })}
+                          />{" "}
+                          <strong>Managed — Temperance Gemini (Recommended Default)</strong>
+                          <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 4 }}>
+                            Zero API setup — works out of the box with Google Search grounding.
+                          </div>
+                        </label>
+
+                        <label style={radioCard(policy.ai_tier === "byok")}>
+                          <input
+                            type="radio"
+                            checked={policy.ai_tier === "byok"}
+                            onChange={() => setPolicy({ ...policy, ai_tier: "byok" })}
+                          />{" "}
+                          <strong>BYOK — Bring Your Own API Key (Optional / Advanced)</strong>
+                          <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 4 }}>
+                            Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, or Custom (Ollama/vLLM).
+                          </div>
+                        </label>
                       </div>
-                      {(isPartnerView || r.rule_type !== "approved_exception") && (
-                        <button
-                          onClick={() => handleDeleteRule(r.id)}
-                          style={{ ...subtleBtnStyle, color: "#b91c1c" }}
-                        >
-                          Remove
+
+                      {policy.ai_tier === "byok" && (() => {
+                        const activeProv =
+                          providerCatalog.find((p) => p.id === policy.byok_provider) ||
+                          providerCatalog[0];
+                        const modelList = activeProv?.models || [];
+                        const effectiveModel = policy.byok_model || activeProv?.defaultModel || "";
+                        return (
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 16 }}>
+                            <div>
+                              <label style={labelStyle}>Provider</label>
+                              <select
+                                value={policy.byok_provider}
+                                onChange={(e) => {
+                                  const nextId = e.target.value;
+                                  const nextProv = providerCatalog.find((p) => p.id === nextId);
+                                  setPolicy({
+                                    ...policy,
+                                    byok_provider: nextId,
+                                    byok_model: nextProv?.defaultModel || "",
+                                  });
+                                  setCustomModelMode(Boolean(nextProv?.requiresBaseUrl));
+                                }}
+                                style={inputStyle}
+                              >
+                                {providerCatalog.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label style={labelStyle}>Model</label>
+                              {modelList.length > 0 && !customModelMode ? (
+                                <select
+                                  value={
+                                    modelList.some((m) => m.id === effectiveModel)
+                                      ? effectiveModel
+                                      : "__custom__"
+                                  }
+                                  onChange={(e) => {
+                                    if (e.target.value === "__custom__") {
+                                      setCustomModelMode(true);
+                                    } else {
+                                      setPolicy({ ...policy, byok_model: e.target.value });
+                                    }
+                                  }}
+                                  style={inputStyle}
+                                >
+                                  {modelList.map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                      {m.label}
+                                    </option>
+                                  ))}
+                                  <option value="__custom__">Other / Custom model ID…</option>
+                                </select>
+                              ) : (
+                                <div style={{ display: "flex", gap: 6 }}>
+                                  <input
+                                    value={policy.byok_model || ""}
+                                    onChange={(e) => setPolicy({ ...policy, byok_model: e.target.value })}
+                                    placeholder={activeProv?.defaultModel || "e.g. llama3.3:70b or model-id"}
+                                    style={inputStyle}
+                                  />
+                                  {modelList.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCustomModelMode(false);
+                                        setPolicy({ ...policy, byok_model: activeProv?.defaultModel || "" });
+                                      }}
+                                      style={subtleBtnStyle}
+                                    >
+                                      List
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {activeProv?.requiresBaseUrl && (
+                              <div>
+                                <label style={labelStyle}>OpenAI-Compatible Base URL</label>
+                                <input
+                                  value={policy.byok_base_url || ""}
+                                  onChange={(e) => setPolicy({ ...policy, byok_base_url: e.target.value })}
+                                  placeholder="https://api.together.xyz/v1 or http://host:11434/v1"
+                                  style={inputStyle}
+                                />
+                              </div>
+                            )}
+
+                            <div>
+                              <label style={labelStyle}>
+                                API Key{" "}
+                                {policy.has_byok_api_key
+                                  ? "(saved — enter new key to replace)"
+                                  : activeProv?.requiresBaseUrl
+                                  ? "(optional for local Ollama)"
+                                  : ""}
+                              </label>
+                              <input
+                                type="password"
+                                value={byokKeyInput}
+                                onChange={(e) => setByokKeyInput(e.target.value)}
+                                placeholder={policy.has_byok_api_key ? "••••••••••••••••" : "Paste your API key"}
+                                style={inputStyle}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
+                        {(() => {
+                          const activeProv = providerCatalog.find(
+                            (p) => p.id === policy.byok_provider
+                          );
+                          const supportsSearch =
+                            policy.ai_tier === "managed" ||
+                            Boolean(activeProv?.supportsWebGrounding);
+                          return (
+                            <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer", opacity: supportsSearch ? 1 : 0.6 }}>
+                              <input
+                                type="checkbox"
+                                checked={policy.enable_web_grounding}
+                                onChange={(e) =>
+                                  setPolicy({ ...policy, enable_web_grounding: e.target.checked })
+                                }
+                              />
+                              <span>
+                                <strong>Enable Web Search Grounding</strong>{" "}
+                                {supportsSearch
+                                  ? "(Supported on Gemini, Claude, OpenAI, Grok, and OpenRouter)"
+                                  : `(Not natively supported by ${activeProv?.label || policy.byok_provider} — ignored automatically)`}{" "}
+                                — lets the AI look up unfamiliar websites, obscure magazines, or media titles.
+                              </span>
+                            </label>
+                          );
+                        })()}
+
+                        {policy.ai_tier === "byok" && (
+                          <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
+                            <input
+                              type="checkbox"
+                              checked={policy.managed_fallback_enabled}
+                              onChange={(e) =>
+                                setPolicy({ ...policy, managed_fallback_enabled: e.target.checked })
+                              }
+                            />
+                            <span>
+                              <strong>Use Managed Gemini as fallback</strong> if my BYOK key fails or runs
+                              out of quota.
+                            </span>
+                          </label>
+                        )}
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <button onClick={handleSavePolicy} disabled={policySaving} style={primaryBtnStyle}>
+                          {policySaving ? "Saving…" : "Save Advanced Settings"}
                         </button>
+                        {policyMsg && <span style={{ fontSize: "0.92em", color: "var(--text-muted)" }}>{policyMsg}</span>}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Custom Watch-Outs & Partner-Approved AI Memory */}
+                  <div style={{ borderTop: "1px solid var(--border)", paddingTop: 18 }}>
+                    <h3 style={{ marginTop: 0, fontWeight: 500 }}>
+                      Custom Watch-Outs &amp; Partner-Cleared AI Memory
+                    </h3>
+                    <p style={{ color: "var(--text-muted)", marginTop: -6, fontSize: "0.92em" }}>
+                      Guide the daily AI reviewer with personal struggle triggers (<strong>Watch-Outs</strong>)
+                      and partner-verified legitimate exceptions (<strong>Partner-Cleared</strong>).
+                      Only the accountability partner can add Partner-Cleared exceptions.
+                    </p>
+
+                    {/* Existing Rules */}
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10, margin: "16px 0 22px" }}>
+                      {rules.length === 0 ? (
+                        <div style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
+                          No custom prompts or partner exceptions added yet.
+                        </div>
+                      ) : (
+                        rules.map((r) => (
+                          <div
+                            key={r.id}
+                            style={{
+                              padding: "12px 14px",
+                              borderRadius: 8,
+                              border: "1px solid var(--border)",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "flex-start",
+                              gap: 12,
+                            }}
+                          >
+                            <div>
+                              <span
+                                style={{
+                                  fontSize: "0.72em",
+                                  textTransform: "uppercase",
+                                  letterSpacing: "0.06em",
+                                  padding: "2px 8px",
+                                  borderRadius: 10,
+                                  background:
+                                    r.rule_type === "approved_exception"
+                                      ? "#ecfdf5"
+                                      : r.rule_type === "watch_out"
+                                      ? "#fef2f2"
+                                      : "#eff6ff",
+                                  color:
+                                    r.rule_type === "approved_exception"
+                                      ? "#166534"
+                                      : r.rule_type === "watch_out"
+                                      ? "#991b1b"
+                                      : "#1e40af",
+                                }}
+                              >
+                                {r.rule_type.replace(/_/g, " ")}
+                              </span>{" "}
+                              <strong>{r.title}</strong>
+                              <div style={{ color: "var(--text-muted)", marginTop: 4, fontSize: "0.94em" }}>
+                                {r.instruction}
+                              </div>
+                              <div style={{ fontSize: "0.78em", color: "var(--text-light)", marginTop: 4 }}>
+                                Added by {r.created_by_role} ({r.author_email})
+                              </div>
+                            </div>
+                            {(isPartnerView || r.rule_type !== "approved_exception") && (
+                              <button
+                                onClick={() => handleDeleteRule(r.id)}
+                                style={{ ...subtleBtnStyle, color: "#b91c1c" }}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        ))
                       )}
                     </div>
-                  ))
-                )}
-              </div>
 
-              {/* Add Rule Form */}
-              <form onSubmit={handleAddRule} style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}>
-                <div style={{ fontWeight: 600, marginBottom: 10 }}>Add New AI Instruction</div>
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(180px, 240px) 1fr", gap: 10, marginBottom: 10 }}>
-                  <select
-                    value={newRuleType}
-                    onChange={(e) => setNewRuleType(e.target.value as any)}
-                    style={inputStyle}
-                  >
-                    <option value="watch_out">Custom Watch-Out (Flag this)</option>
-                    {isPartnerView && (
-                      <option value="approved_exception">
-                        Partner-Cleared Exception (Legitimate Use)
-                      </option>
-                    )}
-                    <option value="general_context">General Background Context</option>
-                  </select>
-                  <input
-                    value={newRuleTitle}
-                    onChange={(e) => setNewRuleTitle(e.target.value)}
-                    placeholder="Short label (e.g., Late-night social scrolling, or Work VM)"
-                    style={inputStyle}
-                  />
+                    {/* Add Rule Form */}
+                    <form onSubmit={handleAddRule} style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}>
+                      <div style={{ fontWeight: 600, marginBottom: 10 }}>Add New AI Instruction</div>
+                      <div style={{ display: "grid", gridTemplateColumns: "minmax(180px, 240px) 1fr", gap: 10, marginBottom: 10 }}>
+                        <select
+                          value={newRuleType}
+                          onChange={(e) => setNewRuleType(e.target.value as any)}
+                          style={inputStyle}
+                        >
+                          <option value="watch_out">Custom Watch-Out (Flag this)</option>
+                          {isPartnerView && (
+                            <option value="approved_exception">
+                              Partner-Cleared Exception (Legitimate Use)
+                            </option>
+                          )}
+                          <option value="general_context">General Background Context</option>
+                        </select>
+                        <input
+                          value={newRuleTitle}
+                          onChange={(e) => setNewRuleTitle(e.target.value)}
+                          placeholder="Short label (e.g., Late-night social scrolling, or Work VM)"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <textarea
+                        value={newRuleInstr}
+                        onChange={(e) => setNewRuleInstr(e.target.value)}
+                        rows={2}
+                        placeholder="Instruction for the AI reviewer…"
+                        style={{ ...inputStyle, resize: "vertical", marginBottom: 10 }}
+                      />
+                      <button type="submit" disabled={addingRule} style={primaryBtnStyle}>
+                        {addingRule ? "Adding…" : "Add to AI Memory"}
+                      </button>
+                    </form>
+                  </div>
                 </div>
-                <textarea
-                  value={newRuleInstr}
-                  onChange={(e) => setNewRuleInstr(e.target.value)}
-                  rows={2}
-                  placeholder="Instruction for the AI reviewer…"
-                  style={{ ...inputStyle, resize: "vertical", marginBottom: 10 }}
-                />
-                <button type="submit" disabled={addingRule} style={primaryBtnStyle}>
-                  {addingRule ? "Adding…" : "Add to AI Memory"}
-                </button>
-              </form>
+              )}
             </div>
           </div>
         )}
@@ -1640,6 +1932,172 @@ export default function DashboardClient({
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+
+            {/* App / Program Exemptions */}
+            <div style={cardStyle}>
+              <h2 style={{ marginTop: 0, fontWeight: 400 }}>
+                Exempt Apps &amp; Programs
+              </h2>
+              <p style={{ color: "var(--text-muted)", marginTop: -6, fontSize: "0.94em" }}>
+                Exempted apps skip window title capture and on-device OCR (useful for password managers,
+                banking apps, or confidential work tools).{" "}
+                <strong>
+                  Every added or removed exemption immediately notifies your accountability partner
+                </strong>{" "}
+                and is visible in daily reviews.
+              </p>
+
+              {!isPartnerView && (
+                <form
+                  onSubmit={handleAddExemption}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "minmax(180px, 1.2fr) 130px minmax(180px, 1.3fr) auto",
+                    gap: 10,
+                    alignItems: "end",
+                    marginBottom: 16,
+                  }}
+                >
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.82em", color: "var(--text-muted)", marginBottom: 4 }}>
+                      App / Process / Package Name
+                    </label>
+                    <input
+                      value={exemptAppInput}
+                      onChange={(e) => setExemptAppInput(e.target.value)}
+                      placeholder="e.g. keepassxc, code, com.bank.app"
+                      style={{ ...inputStyle, width: "100%" }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.82em", color: "var(--text-muted)", marginBottom: 4 }}>
+                      Platform
+                    </label>
+                    <select
+                      value={exemptPlatform}
+                      onChange={(e) => setExemptPlatform(e.target.value)}
+                      style={{ ...inputStyle, width: "100%" }}
+                    >
+                      <option value="all">All Devices</option>
+                      <option value="linux">Linux</option>
+                      <option value="windows">Windows</option>
+                      <option value="android">Android</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.82em", color: "var(--text-muted)", marginBottom: 4 }}>
+                      Reason for Partner (optional)
+                    </label>
+                    <input
+                      value={exemptReason}
+                      onChange={(e) => setExemptReason(e.target.value)}
+                      placeholder="e.g. Password manager / Work NDA"
+                      style={{ ...inputStyle, width: "100%" }}
+                    />
+                  </div>
+                  <button type="submit" disabled={exemptSaving} style={primaryBtnStyle}>
+                    {exemptSaving ? "Saving…" : "Exempt App"}
+                  </button>
+                </form>
+              )}
+
+              {exemptMsg && (
+                <div
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    marginBottom: 14,
+                    fontSize: "0.9em",
+                    background: exemptMsg.startsWith("Error:")
+                      ? "rgba(185,28,28,0.1)"
+                      : "rgba(22,101,52,0.1)",
+                    color: exemptMsg.startsWith("Error:") ? "#b91c1c" : "#166534",
+                  }}
+                >
+                  {exemptMsg}
+                </div>
+              )}
+
+              {exemptions.length === 0 ? (
+                <div style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
+                  No apps exempted. All apps on linked devices are included in daily reviews.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {exemptions.map((ex) => (
+                    <div
+                      key={ex.id}
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        border: ex.high_risk ? "1px solid rgba(185,28,28,0.45)" : "1px solid var(--border)",
+                        background: ex.high_risk ? "rgba(185,28,28,0.04)" : "transparent",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 10,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600 }}>
+                          {ex.display_name}{" "}
+                          {ex.app_identifier !== ex.display_name.toLowerCase() && (
+                            <span style={{ fontWeight: 400, fontSize: "0.85em", color: "var(--text-muted)" }}>
+                              ({ex.app_identifier})
+                            </span>
+                          )}{" "}
+                          <span
+                            style={{
+                              fontSize: "0.72em",
+                              padding: "2px 8px",
+                              borderRadius: 10,
+                              background: "var(--border-light)",
+                              textTransform: "uppercase",
+                              marginLeft: 4,
+                            }}
+                          >
+                            {ex.platform}
+                          </span>
+                          {ex.high_risk && (
+                            <span
+                              style={{
+                                fontSize: "0.72em",
+                                padding: "2px 8px",
+                                borderRadius: 10,
+                                background: "rgba(185,28,28,0.14)",
+                                color: "#b91c1c",
+                                marginLeft: 6,
+                              }}
+                            >
+                              Browser / Privacy Tool Risk
+                            </span>
+                          )}
+                        </div>
+                        {ex.reason && (
+                          <div style={{ fontSize: "0.88em", color: "var(--text-muted)", marginTop: 3 }}>
+                            Reason: {ex.reason}
+                          </div>
+                        )}
+                      </div>
+                      {!isPartnerView && (
+                        <button
+                          onClick={() => handleRemoveExemption(ex.id, ex.display_name)}
+                          style={{
+                            ...subtleBtnStyle,
+                            fontSize: "0.85em",
+                            borderColor: "#b91c1c",
+                            color: "#b91c1c",
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

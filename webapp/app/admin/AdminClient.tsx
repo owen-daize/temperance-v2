@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { TemperanceLogo } from "@/components/TemperanceLogo";
 
 interface Health {
   tursoConnected: boolean;
@@ -99,8 +100,8 @@ export default function AdminClient({
           }}
         >
           <div>
-            <div style={{ fontSize: "1.2em", fontWeight: 600 }}>
-              <span style={{ color: "var(--gold)" }}>&#10013;</span> Temperance Ops
+            <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: "1.2em", fontWeight: 600 }}>
+              <TemperanceLogo size={28} /> Temperance Ops
             </div>
             <div style={{ fontSize: "0.82em", color: "rgba(255,255,255,0.6)" }}>
               Pipeline Health &amp; Managed AI Plan Access (zero user content visible)

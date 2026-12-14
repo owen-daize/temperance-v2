@@ -430,7 +430,7 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
       user_id: userId,
       strictness_level: "moderate",
       enabled_categories: ["adult"],
-      ai_tier: "byok",
+      ai_tier: "managed",
       byok_provider: "gemini",
       byok_model: null,
       byok_base_url: null,
@@ -443,7 +443,7 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
   }
 
   const level = String(row.strictness_level || "moderate");
-  const tier = String(row.ai_tier || "byok");
+  const tier = String(row.ai_tier || "managed");
   const provider = String(row.byok_provider || "gemini");
   const rawKey = row.byok_api_key ? decrypt(String(row.byok_api_key)) : null;
 
@@ -464,7 +464,7 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
       ? level
       : "moderate") as StrictnessLevel,
     enabled_categories: enabledCategories,
-    ai_tier: (tier === "managed" ? "managed" : "byok") as AiTier,
+    ai_tier: (tier === "byok" ? "byok" : "managed") as AiTier,
     byok_provider: (VALID_BYOK_PROVIDERS.has(provider)
       ? provider
       : "gemini") as ByokProvider,
@@ -679,10 +679,18 @@ function formatDuration(sec: number): string {
 
 // ── System Prompt Builder (Pure, Testable) ───────────────────────────────────
 
+export interface AppExemptionItem {
+  app_identifier: string;
+  display_name: string;
+  platform: string;
+  reason: string;
+}
+
 export function buildDailyReviewSystemPrompt(
   strictness: StrictnessLevel,
   rules: ContextRule[],
-  enabledCategories: ViceCategory[] = ["adult"]
+  enabledCategories: ViceCategory[] = ["adult"],
+  exemptApps: AppExemptionItem[] = []
 ): string {
   const watchOuts = rules.filter((r) => r.rule_type === "watch_out");
   const approvedExceptions = rules.filter(
@@ -737,6 +745,18 @@ export function buildDailyReviewSystemPrompt(
       ``,
       `GENERAL USER CONTEXT:`,
       ...generalContext.map((r) => `- ${r.title}: ${r.instruction}`)
+    );
+  }
+
+  if (exemptApps.length > 0) {
+    sections.push(
+      ``,
+      `ACTIVE APP EXEMPTIONS (Content/OCR skipped by user — partner was alerted when added):`,
+      `Respect routine exemptions for private/work/banking/password-manager apps, but if an exempted app is a web browser, VM, or VPN/privacy tool without a matching partner-approved exception above, note it calmly in circumvention_notices so the partner can confirm it is intended:`,
+      ...exemptApps.map(
+        (e) =>
+          `- ${e.display_name} (${e.app_identifier}, platform: ${e.platform})${e.reason ? ` — reason: ${e.reason}` : ""}`
+      )
     );
   }
 
@@ -1443,7 +1463,7 @@ export async function generateDailyReportForUser(
   const windowStart = `${dateStr}T00:00:00.000Z`;
   const windowEnd = `${dateStr}T23:59:59.999Z`;
 
-  const [settings, rules, deviceRows, eventRows] = await Promise.all([
+  const [settings, rules, deviceRows, eventRows, exemptRows] = await Promise.all([
     getAiUserSettings(userId),
     getActiveContextRules(userId),
     queryAll(
@@ -1459,7 +1479,19 @@ export async function generateDailyReportForUser(
        ORDER BY e.timestamp ASC`,
       [userId, windowStart, windowEnd]
     ),
+    queryAll(
+      `SELECT app_identifier, display_name, platform, reason
+       FROM app_exemptions WHERE user_id = ? ORDER BY created_at DESC`,
+      [userId]
+    ),
   ]);
+
+  const exemptApps: AppExemptionItem[] = exemptRows.map((r) => ({
+    app_identifier: String(r.app_identifier),
+    display_name: String(r.display_name),
+    platform: String(r.platform || "all"),
+    reason: String(r.reason || ""),
+  }));
 
   const devices: DeviceStatusSnapshot[] = deviceRows.map((d) => ({
     id: Number(d.id),
@@ -1518,7 +1550,8 @@ export async function generateDailyReportForUser(
     const systemPrompt = buildDailyReviewSystemPrompt(
       settings.strictness_level,
       rules,
-      settings.enabled_categories
+      settings.enabled_categories,
+      exemptApps
     );
     const aiRes = await callReasoningModel(settings, systemPrompt, digestText);
     modelUsed = `${aiRes.provider}:${aiRes.model}`;
