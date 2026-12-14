@@ -67,13 +67,14 @@ export default async function DashboardPage({
     created_at: String(d.created_at),
   }));
 
-  // Pending partner invites (sent & received)
+  // Pending partner invites (sent & received, supporting both directions)
   const sentRows = await queryAll(
-    "SELECT id, to_email, status, created_at FROM partner_invites WHERE from_user = ? AND status = 'pending' ORDER BY created_at DESC",
+    `SELECT id, to_email, status, COALESCE(direction, 'request_partner') as direction, created_at
+     FROM partner_invites WHERE from_user = ? AND status = 'pending' ORDER BY created_at DESC`,
     [user.id]
   );
   const receivedRows = await queryAll(
-    `SELECT pi.id, u.email as from_email, pi.status, pi.created_at
+    `SELECT pi.id, u.email as from_email, pi.status, COALESCE(pi.direction, 'request_partner') as direction, pi.created_at
      FROM partner_invites pi
      JOIN users u ON u.id = pi.from_user
      WHERE LOWER(pi.to_email) = LOWER(?) AND pi.status = 'pending'
@@ -102,12 +103,14 @@ export default async function DashboardPage({
           id: Number(r.id),
           to_email: String(r.to_email),
           status: String(r.status),
+          direction: String(r.direction || "request_partner"),
           created_at: String(r.created_at),
         })),
         received: receivedRows.map((r) => ({
           id: Number(r.id),
           from_email: String(r.from_email),
           status: String(r.status),
+          direction: String(r.direction || "request_partner"),
           created_at: String(r.created_at),
         })),
       }}

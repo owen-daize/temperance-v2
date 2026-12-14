@@ -375,6 +375,7 @@ async function initDb(client: Client) {
     "ALTER TABLE devices ADD COLUMN client_version TEXT",
     "ALTER TABLE ai_user_settings ADD COLUMN byok_base_url TEXT",
     "ALTER TABLE ai_user_settings ADD COLUMN enabled_categories TEXT NOT NULL DEFAULT '[\"adult\"]'",
+    "ALTER TABLE partner_invites ADD COLUMN direction TEXT NOT NULL DEFAULT 'request_partner'",
   ];
   for (const sql of migrations) {
     try { await client.execute(sql); } catch (_) { /* column already exists */ }

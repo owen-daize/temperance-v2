@@ -7,8 +7,8 @@ import { sendPartnerInviteEmail } from "@/lib/email";
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  // Only allow sending invites when in user mode (the person being monitored invites a partner)
-  if (user.role !== "user") return NextResponse.json({ error: "Switch to User mode to invite a partner" }, { status: 403 });
+  // Only disallow when currently in Partner View (owners/admins/users in personal view can invite)
+  if (user.role === "partner") return NextResponse.json({ error: "Switch to Personal View to invite a partner" }, { status: 403 });
 
   const { email } = await req.json();
   if (!email) return NextResponse.json({ error: "Email required" }, { status: 400 });

@@ -6,7 +6,8 @@ export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { inviteId } = await req.json();
+  const body = await req.json().catch(() => ({}));
+  const inviteId = body?.inviteId ?? body?.invite_id;
   const invite = await queryOne(
     "SELECT id, to_email FROM partner_invites WHERE id = ? AND status = 'pending'",
     [inviteId]

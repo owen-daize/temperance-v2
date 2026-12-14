@@ -1,366 +1,261 @@
-"use client";
+import Link from "next/link";
+import { getCurrentUser } from "@/lib/auth";
 
-import { useRouter } from "next/navigation";
+export const dynamic = "force-dynamic";
 
-export default function DownloadPage() {
-  const router = useRouter();
+const REPO_URL = "https://github.com/owen-daize/temperance-v2";
+const ZIP_URL = "https://github.com/owen-daize/temperance-v2/archive/refs/heads/main.zip";
+
+export default async function DownloadPage() {
+  const user = await getCurrentUser();
 
   return (
     <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
       {/* Header */}
-      <header style={{
-        background: "var(--header-bg)",
-        color: "white",
-        padding: "16px 32px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-      }}>
+      <header
+        style={{
+          background: "var(--header-bg)",
+          color: "white",
+          padding: "16px 28px",
+          borderBottom: "1px solid rgba(201,168,76,0.25)",
+        }}
+      >
         <div
-          onClick={() => router.push("/")}
-          style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
+          style={{
+            maxWidth: 920,
+            margin: "0 auto",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+          }}
         >
-          <span style={{ fontSize: "1.4em", color: "var(--gold)" }}>&#10013;</span>
-          <span style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>Temperance</span>
-        </div>
-        <div className="nav-buttons" style={{ display: "flex", gap: 12 }}>
-          <button onClick={() => router.push("/login")} style={{
-            background: "rgba(201,168,76,0.15)",
-            border: "1px solid rgba(201,168,76,0.4)",
-            color: "white",
-            padding: "8px 20px",
-            borderRadius: 6,
-            cursor: "pointer",
-            fontFamily: "inherit",
-            fontSize: "0.9em",
-          }}>Sign In</button>
+          <Link
+            href={user ? "/dashboard" : "/home"}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              color: "#fff",
+              textDecoration: "none",
+            }}
+          >
+            <span style={{ fontSize: "1.4em", color: "var(--gold)" }}>&#10013;</span>
+            <span style={{ fontSize: "1.2em", letterSpacing: "0.06em", fontWeight: 600 }}>
+              Temperance v2
+            </span>
+          </Link>
+
+          <div style={{ display: "flex", gap: 10 }}>
+            {user ? (
+              <Link href="/dashboard" style={navBtn}>
+                &larr; Back to Dashboard
+              </Link>
+            ) : (
+              <Link href="/login" style={navBtn}>
+                Sign In
+              </Link>
+            )}
+          </div>
         </div>
       </header>
 
-      <main style={{ maxWidth: 800, margin: "0 auto", padding: "48px 24px" }}>
-        <div style={{ textAlign: "center", marginBottom: 40 }}>
-          <h1 style={{ fontSize: "2.2em", color: "var(--text)", marginBottom: 8 }}>
-            Download Temperance
+      <main style={{ maxWidth: 920, margin: "0 auto", padding: "40px 24px 72px" }}>
+        <div style={{ textAlign: "center", marginBottom: 36 }}>
+          <h1 style={{ fontSize: "2.2em", margin: "0 0 10px", fontWeight: 400 }}>
+            Download Temperance v2 Loggers
           </h1>
-          <p style={{ color: "var(--text-muted)", fontSize: "1.1em", maxWidth: 520, margin: "0 auto" }}>
-            Install on your devices to enable content monitoring and accountability.
+          <p style={{ color: "var(--text-muted)", fontSize: "1.06em", maxWidth: 620, margin: "0 auto", lineHeight: 1.6 }}>
+            Install the lightweight daily logger on your Linux PC, Windows PC, or Android phone, then
+            sign in with your Temperance account to link the device and run the optional First-Time
+            Readiness Audit.
           </p>
+          <div style={{ marginTop: 20, display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
+            <a href={ZIP_URL} style={goldBtn}>
+              &#11015; Download Full v2 Package (.zip)
+            </a>
+            <a href={REPO_URL} target="_blank" rel="noreferrer" style={outlineBtn}>
+              View Open-Source Repo on GitHub
+            </a>
+          </div>
         </div>
 
         {/* Linux */}
-        <div style={{
-          background: "var(--bg-card)",
-          borderRadius: 12,
-          padding: "28px 24px",
-          border: "1px solid var(--border)",
-          marginBottom: 20,
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-            <span style={{ fontSize: "1.5em" }}>&#128039;</span>
-            <h3 style={{ margin: 0, fontSize: "1.2em", color: "var(--text)" }}>Linux</h3>
-            <span style={{
-              background: "#166534",
-              color: "white",
-              padding: "3px 12px",
-              borderRadius: 10,
-              fontSize: "0.8em",
-              fontWeight: 600,
-            }}>Available</span>
+        <section style={cardStyle}>
+          <div style={cardHeader}>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Linux (Ubuntu, Mint, Debian, Pop!_OS)</h2>
+            <span style={badgeOk}>v2.0.0 Ready</span>
           </div>
-          <p style={{ color: "var(--text-muted)", marginBottom: 16, lineHeight: 1.5 }}>
-            Supports Ubuntu, Linux Mint, Debian, and other Debian-based distributions.
-            Requires root access for DNS blocking and service installation.
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
+            Installs the hardened <code>systemd</code> daily logger daemon (with on-device in-app OCR
+            for Steam, Discord, media players &amp; PDFs), the 30-second unlogged browser guard, and
+            the minimal desktop status UI.
           </p>
-          <div style={{ marginBottom: 16 }}>
-            <a
-              href="/releases/temperance-linux.tgz"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                background: "linear-gradient(135deg, #c9a84c, #b8963a)",
-                color: "#1a1a2e",
-                padding: "12px 28px",
-                borderRadius: 8,
-                fontWeight: 600,
-                fontSize: "1em",
-                textDecoration: "none",
-                fontFamily: "inherit",
-              }}
-            >
-              &#11015; Download (.tar.gz)
-            </a>
-          </div>
-          <div style={{
-            background: "var(--bg)",
-            borderRadius: 8,
-            padding: 16,
-            marginBottom: 16,
-            border: "1px solid var(--border)",
-          }}>
-            <p style={{ margin: "0 0 8px", fontWeight: 600, color: "var(--text)", fontSize: "0.95em" }}>Quick Install</p>
-            <code style={{
-              display: "block",
-              padding: 12,
-              background: "#1a1a2e",
-              color: "#e0e0e0",
-              borderRadius: 6,
-              fontSize: "0.85em",
-              overflowX: "auto",
-              lineHeight: 1.6,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-all",
-            }}>
-              {`curl -sL ${typeof window !== "undefined" ? window.location.origin : ""}/releases/temperance-linux.tgz | sudo tar xz -C /opt && sudo bash /opt/temperance-dist/install.sh`}
-            </code>
-          </div>
-          <div style={{ fontSize: "0.9em", color: "var(--text-muted)" }}>
-            <strong style={{ color: "var(--text)" }}>What gets installed:</strong>
-            <ul style={{ margin: "8px 0", paddingLeft: 20, lineHeight: 1.8 }}>
-              <li>Browser extensions for Chrome / Edge / Brave / Opera / Vivaldi / Firefox</li>
-              <li>AI-powered SmartWatch browser monitoring</li>
-              <li>Application monitoring and blocking</li>
-              <li>Scheduled Special Blocks (bedtime, productivity, etc.)</li>
-              <li>Desktop GUI for configuration</li>
-              <li>Background service with auto-restart</li>
-              <li>Emergency health monitoring with auto-shutdown</li>
-            </ul>
-          </div>
-        </div>
+          <pre style={codeBlock}>
+{`git clone https://github.com/owen-daize/temperance-v2.git
+cd temperance-v2
+sudo bash desktop/install_linux.sh`}
+          </pre>
+          <p style={{ fontSize: "0.9em", color: "var(--text-muted)", marginBottom: 0 }}>
+            Then open <strong>Temperance v2</strong> from your application menu, click{" "}
+            <strong>Sign In &amp; Link Device</strong>, and load the browser extension below.
+          </p>
+        </section>
 
         {/* Windows */}
-        <div style={{
-          background: "var(--bg-card)",
-          borderRadius: 12,
-          padding: "28px 24px",
-          border: "1px solid var(--border)",
-          marginBottom: 32,
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-            <span style={{ fontSize: "1.5em" }}>&#128187;</span>
-            <h3 style={{ margin: 0, fontSize: "1.2em", color: "var(--text)" }}>Windows</h3>
-            <span style={{
-              background: "#166534",
-              color: "white",
-              padding: "3px 12px",
-              borderRadius: 10,
-              fontSize: "0.8em",
-              fontWeight: 600,
-            }}>Available</span>
+        <section style={cardStyle}>
+          <div style={cardHeader}>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Windows (10 &amp; 11)</h2>
+            <span style={badgeOk}>v2.0.0 Ready</span>
           </div>
-          <p style={{ color: "var(--text-muted)", marginBottom: 16, lineHeight: 1.5 }}>
-            Supports Windows 10 and Windows 11 (64-bit). Requires administrator privileges
-            for service installation and firewall configuration.
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
+            Uses the exact same unified Python logger &amp; UI as Linux, installed into{" "}
+            <code>%ProgramData%\TemperanceV2</code> with an interactive-session auto-start Task
+            Scheduler service (required for window titles and in-app OCR) and a Desktop shortcut.
           </p>
-          <div style={{ marginBottom: 16 }}>
-            <a
-              href="/releases/TemperanceSetup.exe"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                background: "linear-gradient(135deg, #c9a84c, #b8963a)",
-                color: "#1a1a2e",
-                padding: "12px 28px",
-                borderRadius: 8,
-                fontWeight: 600,
-                fontSize: "1em",
-                textDecoration: "none",
-                fontFamily: "inherit",
-              }}
-            >
-              &#11015; Download Installer (.exe)
-            </a>
+          <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20 }}>
+            <li>
+              Download and extract the{" "}
+              <a href={ZIP_URL} style={{ color: "var(--gold)" }}>
+                Temperance v2 ZIP package
+              </a>{" "}
+              (requires Python 3.10+ on PATH).
+            </li>
+            <li>
+              Right-click <code>desktop\install_windows.bat</code> &rarr;{" "}
+              <strong>Run as Administrator</strong>.
+            </li>
+            <li>
+              Open the <strong>Temperance v2</strong> shortcut on your Desktop to sign in, link your
+              device, and run the First-Time Readiness Audit.
+            </li>
+          </ol>
+        </section>
+
+        {/* Passive Browser Extensions */}
+        <section style={cardStyle}>
+          <div style={cardHeader}>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Passive Browser Extensions (Desktop)</h2>
+            <span style={badgeInfo}>Required for Desktop Browsers</span>
           </div>
-          <div style={{
-            background: "var(--bg)",
-            borderRadius: 8,
-            padding: 16,
-            marginBottom: 16,
-            border: "1px solid var(--border)",
-          }}>
-            <p style={{ margin: "0 0 8px", fontWeight: 600, color: "var(--text)", fontSize: "0.95em" }}>Installation</p>
-            <ol style={{ margin: 0, paddingLeft: 20, color: "var(--text-muted)", lineHeight: 1.8, fontSize: "0.9em" }}>
-              <li>Run the downloaded <strong style={{ color: "var(--text)" }}>TemperanceSetup.exe</strong></li>
-              <li>Follow the setup wizard (Next &rarr; Next &rarr; Install)</li>
-              <li>The installer handles everything automatically (Python, dependencies, service, browser extensions)</li>
-            </ol>
-          </div>
-          <div style={{ fontSize: "0.9em", color: "var(--text-muted)" }}>
-            <strong style={{ color: "var(--text)" }}>What gets installed:</strong>
-            <ul style={{ margin: "8px 0", paddingLeft: 20, lineHeight: 1.8 }}>
-              <li>Auto-installed browser extensions (Chrome, Edge, Brave, Vivaldi, Opera, Firefox)</li>
-              <li>AI-powered SmartWatch browser monitoring</li>
-              <li>Firewall rule for the local block server</li>
-              <li>Desktop GUI for configuration</li>
-              <li>Background Windows service with auto-start and auto-restart</li>
-              <li>Uninstall protection gated by accountability level</li>
-              <li>Setup wizard for guided first-time configuration</li>
-            </ul>
-          </div>
-        </div>
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
+            Lightweight v2.0.0 passive loggers — zero blocking overlays, zero real-time AI calls, and
+            automatic snippet skipping on banking and password-manager sites.
+          </p>
+          <ul style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 0 }}>
+            <li>
+              <strong>Chrome / Brave / Edge / Vivaldi / Opera:</strong> Open{" "}
+              <code>chrome://extensions</code> &rarr; enable <em>Developer mode</em> &rarr;{" "}
+              <strong>Load unpacked</strong> &rarr; select <code>extension-chromium/</code>.
+            </li>
+            <li>
+              <strong>Firefox:</strong> Open <code>about:debugging#/runtime/this-firefox</code>{" "}
+              &rarr; <strong>Load Temporary Add-on</strong> &rarr; select{" "}
+              <code>extension-firefox/manifest.json</code>.
+            </li>
+          </ul>
+        </section>
 
         {/* Android */}
-        <div style={{
-          background: "var(--bg-card)",
-          borderRadius: 12,
-          padding: "28px 24px",
-          border: "1px solid var(--border)",
-          marginBottom: 32,
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-            <span style={{ fontSize: "1.5em" }}>&#128241;</span>
-            <h3 style={{ margin: 0, fontSize: "1.2em", color: "var(--text)" }}>Android</h3>
-            <span style={{
-              background: "#b8860b",
-              color: "white",
-              padding: "3px 12px",
-              borderRadius: 10,
-              fontSize: "0.8em",
-              fontWeight: 600,
-            }}>Beta</span>
+        <section style={cardStyle}>
+          <div style={cardHeader}>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Android (8.0+ / OCR on 11+)</h2>
+            <span style={badgeOk}>Source Ready</span>
           </div>
-          <p style={{ color: "var(--text-muted)", marginBottom: 16, lineHeight: 1.5 }}>
-            Supports Android 8.0+ (API 26). Uses the Android accessibility service
-            to read visible text in every app &mdash; no VPN, no DNS hijacking, just
-            the same AI classifier the desktop version uses.
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
+            Uses Android&apos;s Accessibility Service + on-device ML Kit OCR (sees inside every
+            browser, Netflix, social feeds, and apps with zero uploaded screenshots), plus Device
+            Admin uninstall protection and the mobile Readiness Audit scanner.
           </p>
-          <div style={{ marginBottom: 16 }}>
-            <a
-              href="/releases/temperance-android.apk"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                background: "linear-gradient(135deg, #c9a84c, #b8963a)",
-                color: "#1a1a2e",
-                padding: "12px 28px",
-                borderRadius: 8,
-                fontWeight: 600,
-                fontSize: "1em",
-                textDecoration: "none",
-                fontFamily: "inherit",
-              }}
-            >
-              &#11015; Download APK
-            </a>
-          </div>
-          <div style={{
-            background: "var(--bg)",
-            borderRadius: 8,
-            padding: 16,
-            marginBottom: 16,
-            border: "1px solid var(--border)",
-          }}>
-            <p style={{ margin: "0 0 8px", fontWeight: 600, color: "var(--text)", fontSize: "0.95em" }}>Installation</p>
-            <ol style={{ margin: 0, paddingLeft: 20, color: "var(--text-muted)", lineHeight: 1.8, fontSize: "0.9em" }}>
-              <li>Enable &quot;Install from unknown sources&quot; for your browser</li>
-              <li>Tap the downloaded APK to install</li>
-              <li>Open Temperance and complete the Setup tab &mdash; it walks you through
-                grant the five permissions the app needs</li>
-              <li>Optional: for maximum tamper-resistance, enable the device admin in Setup step 4</li>
-            </ol>
-          </div>
-          <div style={{ fontSize: "0.9em", color: "var(--text-muted)" }}>
-            <strong style={{ color: "var(--text)" }}>What gets installed:</strong>
-            <ul style={{ margin: "8px 0", paddingLeft: 20, lineHeight: 1.8 }}>
-              <li>Accessibility-service content monitor (every app, not just browsers)</li>
-              <li>AI-powered classification (Gemini, Anthropic, OpenAI, or custom endpoint)</li>
-              <li>Community URL blocklists (StevenBlack, blocklistproject, nextdns)</li>
-              <li>Full-screen block overlay with scripture verses and countdown lock</li>
-              <li>Three accountability levels: Unsafe, Moderate, Strict (partner required for Moderate/Strict)</li>
-              <li>Challenge layer &mdash; math, password, phrase, timer challenges gate settings and block dismissal</li>
-              <li>Partner notifications and approval flows (Moderate / Strict)</li>
-              <li>Social media hard-blocking by platform</li>
-              <li>Fuzzy URL matching for domain-hopping detection</li>
-              <li>Scheduled blocking protocols (bedtime, full block, productivity, etc.)</li>
-              <li>App install monitoring + optional install blocking via Device Owner mode</li>
-              <li>Device-admin-gated uninstall protection</li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Dominion Launcher */}
-        <div style={{
-          background: "var(--bg-card)",
-          borderRadius: 12,
-          padding: "28px 24px",
-          border: "1px solid var(--border)",
-          marginBottom: 20,
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
-            <span style={{ fontSize: "1.5em" }}>&#9878;</span>
-            <h3 style={{ margin: 0, fontSize: "1.2em", color: "var(--text)" }}>Dominion Launcher</h3>
-            <span style={{
-              background: "#166534",
-              color: "white",
-              padding: "3px 12px",
-              borderRadius: 10,
-              fontSize: "0.8em",
-              fontWeight: 600,
-            }}>Android</span>
-          </div>
-          <p style={{ color: "var(--text-muted)", marginBottom: 16, lineHeight: 1.5 }}>
-            A custom Android launcher that helps you exercise dominion over your phone.
-            App curation, screen time limits, social mode, and alarm challenges &mdash;
-            designed to pair with Temperance for complete phone discipline.
+          <pre style={codeBlock}>
+{`cd temperance-v2/android
+./gradlew :app:assembleDebug`}
+          </pre>
+          <p style={{ fontSize: "0.9em", color: "var(--text-muted)", marginBottom: 0 }}>
+            Install the built APK on your phone, open the <strong>Setup</strong> tab to grant
+            Accessibility + Device Admin + Battery Exemption, and sign in to link it.
           </p>
-          <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-            <a
-              href="/dominion-latest.apk"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                background: "linear-gradient(135deg, #c9a84c, #b8963a)",
-                color: "#1a1a2e",
-                padding: "12px 28px",
-                borderRadius: 8,
-                fontWeight: 600,
-                fontSize: "1em",
-                textDecoration: "none",
-                fontFamily: "inherit",
-              }}
-            >
-              &#11015; Download APK
-            </a>
-            <a href="/dominion" style={{ color: "var(--gold)", fontSize: "0.95em" }}>
-              Learn more &rarr;
-            </a>
-          </div>
-        </div>
-
-        {/* After installation */}
-        <div style={{
-          background: "var(--bg-card)",
-          borderRadius: 12,
-          padding: "28px 24px",
-          border: "1px solid var(--border)",
-        }}>
-          <h3 style={{ margin: "0 0 16px", color: "var(--text)" }}>After Installation</h3>
-          <ol style={{ color: "var(--text-muted)", lineHeight: 2, paddingLeft: 20 }}>
-            <li>The setup wizard will launch automatically on first run</li>
-            <li>Configure your accountability level and content blocking categories</li>
-            <li>
-              <a href="/login" style={{ color: "#c9a84c" }}>Create a web account</a> and
-              add your device API key in the desktop app settings
-            </li>
-            <li>Have your accountability partner register and accept your invite on the dashboard</li>
-            <li>Enable the browser extension for SmartWatch AI monitoring</li>
-          </ol>
-        </div>
+        </section>
       </main>
-
-      <footer style={{
-        padding: "32px 24px",
-        textAlign: "center",
-        color: "var(--text-light)",
-        fontSize: "0.85em",
-        borderTop: "1px solid var(--border)",
-        marginTop: 48,
-      }}>
-        <p style={{ margin: 0 }}>Temperance &copy; {new Date().getFullYear()} &mdash; Free &amp; Open Source</p>
-      </footer>
     </div>
   );
 }
+
+const navBtn: React.CSSProperties = {
+  padding: "8px 16px",
+  borderRadius: 8,
+  border: "1px solid rgba(201,168,76,0.45)",
+  background: "rgba(201,168,76,0.16)",
+  color: "#fff",
+  textDecoration: "none",
+  fontSize: "0.92em",
+};
+
+const goldBtn: React.CSSProperties = {
+  display: "inline-block",
+  padding: "12px 24px",
+  borderRadius: 8,
+  background: "linear-gradient(135deg, #c9a84c, #b8963a)",
+  color: "#1a1a2e",
+  fontWeight: 600,
+  textDecoration: "none",
+};
+
+const outlineBtn: React.CSSProperties = {
+  display: "inline-block",
+  padding: "12px 22px",
+  borderRadius: 8,
+  border: "1px solid var(--border)",
+  background: "var(--bg-card)",
+  color: "var(--text)",
+  textDecoration: "none",
+};
+
+const cardStyle: React.CSSProperties = {
+  background: "var(--bg-card)",
+  border: "1px solid var(--border)",
+  borderRadius: 12,
+  padding: "24px",
+  marginBottom: 18,
+  boxShadow: "0 2px 12px var(--shadow)",
+};
+
+const cardHeader: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  flexWrap: "wrap",
+  gap: 8,
+  marginBottom: 10,
+};
+
+const badgeOk: React.CSSProperties = {
+  background: "#ecfdf5",
+  color: "#166534",
+  border: "1px solid #86efac",
+  padding: "3px 10px",
+  borderRadius: 12,
+  fontSize: "0.8em",
+  fontWeight: 600,
+};
+
+const badgeInfo: React.CSSProperties = {
+  background: "#eff6ff",
+  color: "#1e40af",
+  border: "1px solid #93c5fd",
+  padding: "3px 10px",
+  borderRadius: 12,
+  fontSize: "0.8em",
+  fontWeight: 600,
+};
+
+const codeBlock: React.CSSProperties = {
+  background: "#1a1a2e",
+  color: "#e8e4dc",
+  padding: "12px 14px",
+  borderRadius: 8,
+  fontSize: "0.86em",
+  overflowX: "auto",
+  lineHeight: 1.55,
+};

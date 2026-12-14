@@ -116,8 +116,8 @@ interface Props {
   devices: Device[];
   hasDominion: boolean;
   pendingInvites: {
-    sent: { id: number; to_email: string; status: string; created_at: string }[];
-    received: { id: number; from_email: string; status: string; created_at: string }[];
+    sent: { id: number; to_email: string; status: string; direction: string; created_at: string }[];
+    received: { id: number; from_email: string; status: string; direction: string; created_at: string }[];
   };
 }
 
@@ -243,6 +243,8 @@ export default function DashboardClient({
   // Partner & Notifications state
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteMsg, setInviteMsg] = useState("");
+  const [offerEmail, setOfferEmail] = useState("");
+  const [offerMsg, setOfferMsg] = useState("");
   const [notifPrefs, setNotifPrefs] = useState<Record<string, boolean>>({});
   const [notifMsg, setNotifMsg] = useState("");
   const [pushSubs, setPushSubs] = useState<any[]>([]);
@@ -522,12 +524,33 @@ export default function DashboardClient({
     }
   }
 
+  async function handleOfferToPartner(e: React.FormEvent) {
+    e.preventDefault();
+    if (!offerEmail.trim()) return;
+    setOfferMsg("");
+    const res = await fetch("/api/partner/offer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: offerEmail.trim() }),
+    });
+    const d = await res.json();
+    setOfferMsg(
+      res.ok
+        ? `Offer sent to ${offerEmail.trim()}! Once they accept, you can review their daily reports from Partner View.`
+        : d.error || "Failed to send offer."
+    );
+    if (res.ok) {
+      setOfferEmail("");
+      router.refresh();
+    }
+  }
+
   async function handleRespondInvite(inviteId: number, accept: boolean) {
     const endpoint = accept ? "/api/partner/accept" : "/api/partner/decline";
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ invite_id: inviteId }),
+      body: JSON.stringify({ inviteId }),
     });
     if (res.ok) router.refresh();
   }
@@ -655,6 +678,9 @@ export default function DashboardClient({
                 Switch to {isPartnerView ? "Personal View" : "Partner View"}
               </button>
             )}
+            <button onClick={() => router.push("/download")} style={headerBtn}>
+              Download Logger
+            </button>
             {hasDominion && (
               <button onClick={() => router.push("/dominion")} style={headerBtn}>
                 Dominion
@@ -1535,7 +1561,12 @@ export default function DashboardClient({
         {tab === "devices" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div style={cardStyle}>
-              <h2 style={{ marginTop: 0, fontWeight: 400 }}>Linked Devices</h2>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+                <h2 style={{ margin: 0, fontWeight: 400 }}>Linked Devices</h2>
+                <button onClick={() => router.push("/download")} style={primaryBtnStyle}>
+                  &#11015; Download &amp; Install Logger
+                </button>
+              </div>
               {deviceActionMsg && (
                 <div
                   style={{
@@ -1747,9 +1778,12 @@ export default function DashboardClient({
               )}
             </div>
 
-            {/* Accountability Partner Management */}
+            {/* Accountability Partner Management (Bidirectional / Mutual) */}
             <div style={cardStyle}>
-              <h2 style={{ marginTop: 0, fontWeight: 400 }}>Accountability Partner</h2>
+              <h2 style={{ marginTop: 0, fontWeight: 400 }}>My Accountability Partner</h2>
+              <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
+                The person who receives your daily reports and can teach the AI about vetted exceptions.
+              </p>
 
               {partner ? (
                 <p>
@@ -1765,54 +1799,160 @@ export default function DashboardClient({
                     style={{ ...inputStyle, flex: 1, minWidth: 220 }}
                   />
                   <button type="submit" style={primaryBtnStyle}>
-                    Send Partner Invite
+                    Invite My Partner
                   </button>
                 </form>
               )}
               {inviteMsg && <p style={{ color: "var(--text-muted)" }}>{inviteMsg}</p>}
 
-              {pendingInvites.received.length > 0 && (
+              {/* Incoming offers from someone offering to be YOUR partner */}
+              {pendingInvites.received.filter((i) => i.direction === "offer_to_partner").length > 0 && (
                 <div style={{ marginTop: 18 }}>
-                  <h4>Pending Invites for You</h4>
-                  {pendingInvites.received.map((inv) => (
+                  <h4>People Offering to Be Your Partner</h4>
+                  {pendingInvites.received
+                    .filter((i) => i.direction === "offer_to_partner")
+                    .map((inv) => (
+                      <div
+                        key={inv.id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: 12,
+                          border: "1px solid var(--border)",
+                          borderRadius: 8,
+                          marginBottom: 8,
+                          flexWrap: "wrap",
+                          gap: 8,
+                        }}
+                      >
+                        <span>
+                          <strong>{inv.from_email}</strong> offered to be your accountability partner
+                        </span>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button onClick={() => handleRespondInvite(inv.id, true)} style={primaryBtnStyle}>
+                            Accept as My Partner
+                          </button>
+                          <button onClick={() => handleRespondInvite(inv.id, false)} style={subtleBtnStyle}>
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {pendingInvites.sent.filter((s) => s.direction !== "offer_to_partner").length > 0 && (
+                <div style={{ marginTop: 14, fontSize: "0.9em", color: "var(--text-muted)" }}>
+                  Pending outgoing partner requests:{" "}
+                  {pendingInvites.sent
+                    .filter((s) => s.direction !== "offer_to_partner")
+                    .map((s) => s.to_email)
+                    .join(", ")}
+                </div>
+              )}
+            </div>
+
+            {/* Become Someone Else's Partner (always available, even if you already have a partner!) */}
+            <div style={cardStyle}>
+              <h2 style={{ marginTop: 0, fontWeight: 400 }}>Become Someone Else&apos;s Partner</h2>
+              <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
+                You can be an accountability partner for other people even while you have your own
+                partner. Offer to partner with someone below, or accept their invite.
+              </p>
+
+              {monitoredUsers.length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 8 }}>Currently Partnering For:</div>
+                  {monitoredUsers.map((m) => (
                     <div
-                      key={inv.id}
+                      key={m.id}
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
-                        padding: 12,
+                        padding: "10px 14px",
                         border: "1px solid var(--border)",
                         borderRadius: 8,
                         marginBottom: 8,
                       }}
                     >
-                      <span>
-                        <strong>{inv.from_email}</strong> invited you as their partner
-                      </span>
-                      <div style={{ display: "flex", gap: 8 }}>
-                        <button
-                          onClick={() => handleRespondInvite(inv.id, true)}
-                          style={primaryBtnStyle}
-                        >
-                          Accept
-                        </button>
-                        <button
-                          onClick={() => handleRespondInvite(inv.id, false)}
-                          style={subtleBtnStyle}
-                        >
-                          Decline
-                        </button>
-                      </div>
+                      <span><strong>{m.email}</strong></span>
+                      <button
+                        onClick={async () => {
+                          if (!isPartnerView) {
+                            await fetch("/api/auth/switch-role", { method: "POST" });
+                          }
+                          router.push(`/dashboard?viewUser=${m.id}`);
+                          router.refresh();
+                        }}
+                        style={subtleBtnStyle}
+                      >
+                        Open Partner View
+                      </button>
                     </div>
                   ))}
                 </div>
               )}
 
-              {pendingInvites.sent.length > 0 && (
-                <div style={{ marginTop: 14, fontSize: "0.9em", color: "var(--text-muted)" }}>
-                  Pending outgoing invites:{" "}
-                  {pendingInvites.sent.map((s) => s.to_email).join(", ")}
+              {/* Incoming requests from someone asking YOU to be their partner */}
+              {pendingInvites.received.filter((i) => i.direction !== "offer_to_partner").length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 8 }}>Pending Requests Asking You to Partner:</div>
+                  {pendingInvites.received
+                    .filter((i) => i.direction !== "offer_to_partner")
+                    .map((inv) => (
+                      <div
+                        key={inv.id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: 12,
+                          border: "1px solid var(--border)",
+                          borderRadius: 8,
+                          marginBottom: 8,
+                          flexWrap: "wrap",
+                          gap: 8,
+                        }}
+                      >
+                        <span>
+                          <strong>{inv.from_email}</strong> invited you to be their accountability partner
+                        </span>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button onClick={() => handleRespondInvite(inv.id, true)} style={primaryBtnStyle}>
+                            Accept
+                          </button>
+                          <button onClick={() => handleRespondInvite(inv.id, false)} style={subtleBtnStyle}>
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              <form onSubmit={handleOfferToPartner} style={{ display: "flex", gap: 10, flexWrap: "wrap", maxWidth: 560 }}>
+                <input
+                  type="email"
+                  value={offerEmail}
+                  onChange={(e) => setOfferEmail(e.target.value)}
+                  placeholder="friend@example.com (offer to be their partner)"
+                  style={{ ...inputStyle, flex: 1, minWidth: 240 }}
+                />
+                <button type="submit" style={primaryBtnStyle}>
+                  Offer to Be Their Partner
+                </button>
+              </form>
+              {offerMsg && <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>{offerMsg}</p>}
+
+              {pendingInvites.sent.filter((s) => s.direction === "offer_to_partner").length > 0 && (
+                <div style={{ marginTop: 12, fontSize: "0.9em", color: "var(--text-muted)" }}>
+                  Pending offers you sent:{" "}
+                  {pendingInvites.sent
+                    .filter((s) => s.direction === "offer_to_partner")
+                    .map((s) => s.to_email)
+                    .join(", ")}
                 </div>
               )}
             </div>
