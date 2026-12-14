@@ -8,6 +8,9 @@ import {
   STRICTNESS_DESCRIPTIONS,
   BYOK_PROVIDERS,
   VALID_BYOK_PROVIDERS,
+  VICE_CATEGORIES,
+  VALID_VICE_CATEGORIES,
+  type ViceCategory,
 } from "@/lib/ai-review";
 import { dispatchImmediatePartnerAlert } from "@/lib/notify";
 
@@ -51,6 +54,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       settings: {
         strictness_level: s.strictness_level,
+        enabled_categories: s.enabled_categories,
         ai_tier: s.ai_tier,
         byok_provider: s.byok_provider,
         byok_model: s.byok_model || "",
@@ -63,6 +67,11 @@ export async function GET(req: NextRequest) {
         server_managed_available: Boolean(process.env.AI_PROVIDER_KEY),
       },
       providers: BYOK_PROVIDERS,
+      vice_categories: VICE_CATEGORIES.map(({ id, label, description }) => ({
+        id,
+        label,
+        description,
+      })),
       rubrics: STRICTNESS_DESCRIPTIONS,
     });
   } catch (err: any) {
@@ -90,6 +99,17 @@ export async function PUT(req: NextRequest) {
     const strictness = ["strict", "moderate", "loose"].includes(body?.strictness_level)
       ? body.strictness_level
       : existing.strictness_level;
+    let enabledCategories: ViceCategory[] = existing.enabled_categories;
+    if (Array.isArray(body?.enabled_categories)) {
+      const cleaned = Array.from(
+        new Set(
+          body.enabled_categories
+            .map(String)
+            .filter((c: string) => VALID_VICE_CATEGORIES.has(c))
+        )
+      ) as ViceCategory[];
+      if (cleaned.length > 0) enabledCategories = cleaned;
+    }
     const aiTier = ["byok", "managed"].includes(body?.ai_tier)
       ? body.ai_tier
       : existing.ai_tier;
@@ -154,11 +174,12 @@ export async function PUT(req: NextRequest) {
 
     await execute(
       `INSERT INTO ai_user_settings (
-         user_id, strictness_level, ai_tier, byok_provider, byok_model, byok_base_url, byok_api_key,
+         user_id, strictness_level, enabled_categories, ai_tier, byok_provider, byok_model, byok_base_url, byok_api_key,
          managed_fallback_enabled, enable_web_grounding, report_hour, timezone, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          strictness_level=excluded.strictness_level,
+         enabled_categories=excluded.enabled_categories,
          ai_tier=excluded.ai_tier,
          byok_provider=excluded.byok_provider,
          byok_model=excluded.byok_model,
@@ -172,6 +193,7 @@ export async function PUT(req: NextRequest) {
       [
         user.id,
         strictness,
+        JSON.stringify(enabledCategories),
         aiTier,
         byokProvider,
         byokModel,
@@ -184,6 +206,22 @@ export async function PUT(req: NextRequest) {
         now,
       ]
     );
+
+    // Notify partner if any previously enabled vice category was turned off
+    const removedVices = existing.enabled_categories.filter(
+      (c) => !enabledCategories.includes(c)
+    );
+    if (removedVices.length > 0) {
+      await dispatchImmediatePartnerAlert(user.id, {
+        subject: `${user.email} disabled accountability categories`,
+        headline: `Categories Disabled: ${removedVices.join(", ")}`,
+        detail: `${user.email} turned off the following accountability categories in Temperance: ${removedVices.join(
+          ", "
+        )}.`,
+        severity: "high",
+        mandatory: true,
+      });
+    }
 
     // Notify partner if strictness changed (especially if lowered!)
     if (strictness !== existing.strictness_level) {

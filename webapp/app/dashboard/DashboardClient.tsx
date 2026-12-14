@@ -223,6 +223,9 @@ export default function DashboardClient({
       models: { id: string; label: string }[];
     }[]
   >([]);
+  const [viceCatalog, setViceCatalog] = useState<
+    { id: string; label: string; description: string }[]
+  >([]);
   const [customModelMode, setCustomModelMode] = useState(false);
   const [byokKeyInput, setByokKeyInput] = useState("");
   const [policySaving, setPolicySaving] = useState(false);
@@ -275,6 +278,7 @@ export default function DashboardClient({
       setPolicy(d.settings);
       const catalog = Array.isArray(d.providers) ? d.providers : [];
       setProviderCatalog(catalog);
+      setViceCatalog(Array.isArray(d.vice_categories) ? d.vice_categories : []);
       if (d.settings) {
         const entry = catalog.find((p: any) => p.id === d.settings.byok_provider);
         const savedModel = d.settings.byok_model || "";
@@ -377,6 +381,7 @@ export default function DashboardClient({
     try {
       const payload: any = {
         strictness_level: policy.strictness_level,
+        enabled_categories: policy.enabled_categories || ["adult"],
         ai_tier: policy.ai_tier,
         byok_provider: policy.byok_provider,
         byok_model: policy.byok_model,
@@ -1114,6 +1119,66 @@ export default function DashboardClient({
               </div>
             </div>
 
+            {/* Accountability Focus Areas (Vices) */}
+            <div style={cardStyle}>
+              <h2 style={{ marginTop: 0, fontWeight: 400 }}>Accountability Categories (Vices)</h2>
+              <p style={{ color: "var(--text-muted)", marginTop: -6 }}>
+                Choose which areas the daily AI review should actively monitor alongside circumvention
+                detection. Turning off a previously enabled category immediately notifies your partner.
+              </p>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                  gap: 12,
+                  marginTop: 14,
+                }}
+              >
+                {viceCatalog.map((v) => {
+                  const activeList: string[] = Array.isArray(policy.enabled_categories)
+                    ? policy.enabled_categories
+                    : ["adult"];
+                  const checked = activeList.includes(v.id);
+                  return (
+                    <label
+                      key={v.id}
+                      style={{
+                        display: "flex",
+                        gap: 10,
+                        alignItems: "flex-start",
+                        padding: "12px 14px",
+                        borderRadius: 10,
+                        border: checked ? "1.5px solid var(--gold)" : "1px solid var(--border)",
+                        background: checked ? "rgba(201,168,76,0.07)" : "transparent",
+                        cursor: isPartnerView ? "default" : "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isPartnerView}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? Array.from(new Set([...activeList, v.id]))
+                            : activeList.filter((id) => id !== v.id);
+                          if (next.length > 0) {
+                            setPolicy({ ...policy, enabled_categories: next });
+                          }
+                        }}
+                        style={{ marginTop: 4 }}
+                      />
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{v.label}</div>
+                        <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                          {v.description}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Dual-Tier AI Backend */}
             {!isPartnerView && (
               <div style={cardStyle}>
@@ -1264,19 +1329,32 @@ export default function DashboardClient({
                 })()}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
-                  <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={policy.enable_web_grounding}
-                      onChange={(e) =>
-                        setPolicy({ ...policy, enable_web_grounding: e.target.checked })
-                      }
-                    />
-                    <span>
-                      <strong>Enable Web Search Grounding (Gemini)</strong> — lets the AI look up
-                      obscure domains, magazines, or media titles it doesn&apos;t recognize.
-                    </span>
-                  </label>
+                  {(() => {
+                    const activeProv = providerCatalog.find(
+                      (p) => p.id === policy.byok_provider
+                    );
+                    const supportsSearch =
+                      policy.ai_tier === "managed" ||
+                      Boolean(activeProv?.supportsWebGrounding);
+                    return (
+                      <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer", opacity: supportsSearch ? 1 : 0.6 }}>
+                        <input
+                          type="checkbox"
+                          checked={policy.enable_web_grounding}
+                          onChange={(e) =>
+                            setPolicy({ ...policy, enable_web_grounding: e.target.checked })
+                          }
+                        />
+                        <span>
+                          <strong>Enable Web Search Grounding</strong>{" "}
+                          {supportsSearch
+                            ? "(Supported on Gemini, Claude, OpenAI, Grok, and OpenRouter)"
+                            : `(Not natively supported by ${activeProv?.label || policy.byok_provider} — ignored automatically)`}{" "}
+                          — lets the AI look up unfamiliar websites, obscure magazines, or media titles.
+                        </span>
+                      </label>
+                    );
+                  })()}
 
                   {policy.ai_tier === "byok" && (
                     <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>

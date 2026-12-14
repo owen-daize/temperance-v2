@@ -334,6 +334,7 @@ async function initDb(client: Client) {
     CREATE TABLE IF NOT EXISTS ai_user_settings (
       user_id                  INTEGER PRIMARY KEY REFERENCES users(id),
       strictness_level         TEXT NOT NULL DEFAULT 'moderate',
+      enabled_categories       TEXT NOT NULL DEFAULT '["adult"]',
       ai_tier                  TEXT NOT NULL DEFAULT 'byok',
       byok_provider            TEXT NOT NULL DEFAULT 'gemini',
       byok_model               TEXT,
@@ -373,6 +374,7 @@ async function initDb(client: Client) {
     "ALTER TABLE devices ADD COLUMN logging_stopped_at TEXT",
     "ALTER TABLE devices ADD COLUMN client_version TEXT",
     "ALTER TABLE ai_user_settings ADD COLUMN byok_base_url TEXT",
+    "ALTER TABLE ai_user_settings ADD COLUMN enabled_categories TEXT NOT NULL DEFAULT '[\"adult\"]'",
   ];
   for (const sql of migrations) {
     try { await client.execute(sql); } catch (_) { /* column already exists */ }

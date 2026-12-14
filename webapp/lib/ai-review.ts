@@ -68,6 +68,7 @@ export const BYOK_PROVIDERS: ProviderCatalogEntry[] = [
     id: "anthropic",
     label: "Anthropic Claude",
     defaultModel: process.env.AI_ANTHROPIC_MODEL || "claude-sonnet-5-5",
+    supportsWebGrounding: true,
     models: [
       { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (Recommended — balanced)" },
       { id: "claude-opus-5-5", label: "Claude Opus 5.5 (High reasoning)" },
@@ -80,6 +81,7 @@ export const BYOK_PROVIDERS: ProviderCatalogEntry[] = [
     label: "OpenAI",
     defaultModel: process.env.AI_OPENAI_MODEL || "gpt-6.2-sol",
     baseUrl: "https://api.openai.com/v1",
+    supportsWebGrounding: true,
     models: [
       { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (Recommended — balanced reasoning)" },
       { id: "gpt-6.3-astra", label: "GPT-6.3 Astra (Flagship deep reasoning)" },
@@ -92,6 +94,7 @@ export const BYOK_PROVIDERS: ProviderCatalogEntry[] = [
     label: "xAI (Grok)",
     defaultModel: "grok-4.7",
     baseUrl: "https://api.x.ai/v1",
+    supportsWebGrounding: true,
     models: [
       { id: "grok-4.7", label: "Grok 4.7 (Recommended — latest flagship)" },
       { id: "grok-4.6", label: "Grok 4.6" },
@@ -124,6 +127,7 @@ export const BYOK_PROVIDERS: ProviderCatalogEntry[] = [
     label: "OpenRouter (Any Model, One Key)",
     defaultModel: "google/gemini-4-hydrogen",
     baseUrl: "https://openrouter.ai/api/v1",
+    supportsWebGrounding: true,
     models: [
       { id: "google/gemini-4-hydrogen", label: "Google Gemini 4 Hydrogen" },
       { id: "anthropic/claude-sonnet-5-5", label: "Anthropic Claude Sonnet 5.5" },
@@ -195,9 +199,79 @@ export interface ContextRule {
   created_by_role: string;
 }
 
+export type ViceCategory =
+  | "adult"
+  | "gambling"
+  | "substances"
+  | "piracy"
+  | "compulsive_shopping"
+  | "doomscrolling"
+  | "violence_gore";
+
+export interface ViceCategoryOption {
+  id: ViceCategory;
+  label: string;
+  description: string;
+  promptRule: string;
+}
+
+export const VICE_CATEGORIES: ViceCategoryOption[] = [
+  {
+    id: "adult",
+    label: "Adult & Explicit Content",
+    description: "Pornography, explicit nudity, erotica, and suggestive media (governed by your strictness tier).",
+    promptRule: "Apply the active Strictness Level rubric above to all sexual, adult, or suggestive content.",
+  },
+  {
+    id: "gambling",
+    label: "Gambling & Sports Betting",
+    description: "Sportsbooks, parlays, online casinos, poker, crypto betting, and odds-chasing spirals.",
+    promptRule:
+      "GAMBLING & SPORTS BETTING (ENABLED): Flag active use of sportsbooks (DraftKings, FanDuel, BetMGM, Stake, etc.), online casinos, poker/betting platforms, or parlay/odds-chasing sessions as high_confidence_flags (distinguish casual sports score checking or news articles about gambling regulation).",
+  },
+  {
+    id: "substances",
+    label: "Substances & Alcohol",
+    description: "Online drug/dispensary sourcing, paraphernalia shopping, or impulsive alcohol/substance seeking.",
+    promptRule:
+      "SUBSTANCES & ALCOHOL (ENABLED): Flag attempts to purchase or source illicit drugs, darknet marketplaces, dispensary/paraphernalia shopping, or binge-drinking/substance-seeking behavior. Do NOT flag genuine addiction-recovery, medical, or sobriety support reading.",
+  },
+  {
+    id: "piracy",
+    label: "Piracy & Illegal Streaming",
+    description: "Torrent sites, illegal movie/sports streaming mirrors, warez, and cracked software.",
+    promptRule:
+      "PIRACY & ILLEGAL STREAMING (ENABLED): Flag active use of torrent indexers, torrent clients, pirated streaming/sports-mirror sites, or cracked software/warez downloads.",
+  },
+  {
+    id: "compulsive_shopping",
+    label: "Compulsive Shopping & Speculation",
+    description: "Late-night impulse shopping binges, auction/loot-box spending, or impulsive crypto/options gambling.",
+    promptRule:
+      "COMPULSIVE SHOPPING & SPECULATION (ENABLED): Watch for extended late-night shopping spirals, repeated checkout/cart binges across shopping/auction sites, or impulsive high-risk day-trading/memecoin/options-betting sessions. Routine daytime errands or normal bill-paying are fine; put ambiguous cases in review_recommended.",
+  },
+  {
+    id: "doomscrolling",
+    label: "Late-Night Doomscrolling & Social Binging",
+    description: "Extended late-night social media, short-form video, or endless feed scrolling.",
+    promptRule:
+      "DOOMSCROLLING & SOCIAL BINGING (ENABLED): Watch for prolonged (>45 min) or late-night (after 11 PM) scrolling sessions on social feeds or short-form video platforms (TikTok, Instagram Reels, YouTube Shorts, Reddit, X). Flag clear binges in review_recommended (or high_confidence_flags if extreme/recurring).",
+  },
+  {
+    id: "violence_gore",
+    label: "Graphic Violence & Gore",
+    description: "Shock sites, gratuitous gore, or disturbing violent media consumed as entertainment.",
+    promptRule:
+      "GRAPHIC VIOLENCE & GORE (ENABLED): Flag shock/gore sites, real-life violence clips, or gratuitous brutality consumed as entertainment. Do NOT flag legitimate journalism or historical documentaries.",
+  },
+];
+
+export const VALID_VICE_CATEGORIES = new Set<string>(VICE_CATEGORIES.map((v) => v.id));
+
 export interface AiUserSettings {
   user_id: number;
   strictness_level: StrictnessLevel;
+  enabled_categories: ViceCategory[];
   ai_tier: AiTier;
   byok_provider: ByokProvider;
   byok_model: string | null;
@@ -355,6 +429,7 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
     return {
       user_id: userId,
       strictness_level: "moderate",
+      enabled_categories: ["adult"],
       ai_tier: "byok",
       byok_provider: "gemini",
       byok_model: null,
@@ -372,11 +447,23 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
   const provider = String(row.byok_provider || "gemini");
   const rawKey = row.byok_api_key ? decrypt(String(row.byok_api_key)) : null;
 
+  let enabledCategories: ViceCategory[] = ["adult"];
+  try {
+    const parsedCats = JSON.parse(String(row.enabled_categories || '["adult"]'));
+    if (Array.isArray(parsedCats)) {
+      const cleaned = parsedCats.filter((c) => VALID_VICE_CATEGORIES.has(String(c))) as ViceCategory[];
+      if (cleaned.length > 0) enabledCategories = cleaned;
+    }
+  } catch {
+    enabledCategories = ["adult"];
+  }
+
   return {
     user_id: userId,
     strictness_level: (["strict", "moderate", "loose"].includes(level)
       ? level
       : "moderate") as StrictnessLevel,
+    enabled_categories: enabledCategories,
     ai_tier: (tier === "managed" ? "managed" : "byok") as AiTier,
     byok_provider: (VALID_BYOK_PROVIDERS.has(provider)
       ? provider
@@ -594,7 +681,8 @@ function formatDuration(sec: number): string {
 
 export function buildDailyReviewSystemPrompt(
   strictness: StrictnessLevel,
-  rules: ContextRule[]
+  rules: ContextRule[],
+  enabledCategories: ViceCategory[] = ["adult"]
 ): string {
   const watchOuts = rules.filter((r) => r.rule_type === "watch_out");
   const approvedExceptions = rules.filter(
@@ -602,15 +690,30 @@ export function buildDailyReviewSystemPrompt(
   );
   const generalContext = rules.filter((r) => r.rule_type === "general_context");
 
+  const activeVices = VICE_CATEGORIES.filter((v) =>
+    enabledCategories.includes(v.id)
+  );
+  const extraVices = activeVices.filter((v) => v.id !== "adult");
+
   const sections: string[] = [
     `You are the daily accountability reviewer for Temperance, an honest, nuanced digital accountability system shared transparently between a user and their accountability partner.`,
     ``,
     `YOUR ROLE:`,
     `Review the entire day's activity log across all of the user's devices in context — looking at sequences, dwell times, searches, titles, domains, apps, mobile OCR text, and system integrity events — and produce a calm, accurate, non-preachy daily report.`,
-    `If you encounter an unfamiliar website, obscure magazine, app, movie, or media title that looks unusual or potentially adult-oriented, use your knowledge (and search tools if available) to determine what it actually is before judging.`,
+    `If you encounter an unfamiliar website, obscure magazine, app, movie, or media title that looks unusual or potentially restricted, use your knowledge (and web search tools if available) to determine what it actually is before judging.`,
     ``,
-    STRICTNESS_RUBRICS[strictness],
+    enabledCategories.includes("adult")
+      ? STRICTNESS_RUBRICS[strictness]
+      : `ADULT CONTENT FILTER: Disabled by user — focus on the enabled accountability categories, custom watch-outs, and circumvention checks below.`,
   ];
+
+  if (extraVices.length > 0) {
+    sections.push(
+      ``,
+      `ADDITIONAL ENABLED ACCOUNTABILITY CATEGORIES:`,
+      ...extraVices.map((v) => `- ${v.promptRule}`)
+    );
+  }
 
   if (watchOuts.length > 0) {
     sections.push(
@@ -765,7 +868,8 @@ export async function callReasoningModel(
         settings.byok_api_key || "",
         model || DEFAULT_ANTHROPIC_MODEL,
         systemPrompt,
-        userContent
+        userContent,
+        settings.enable_web_grounding
       );
     } else {
       const baseUrl =
@@ -778,7 +882,8 @@ export async function callReasoningModel(
         settings.byok_api_key || "",
         model,
         systemPrompt,
-        userContent
+        userContent,
+        settings.enable_web_grounding
       );
     }
 
@@ -956,22 +1061,103 @@ async function callAnthropic(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  userContent: string
+  userContent: string,
+  enableWebSearch: boolean
 ): Promise<AiCallResult> {
-  try {
-    const resp = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify({
+  const sendOnce = async (withSearch: boolean): Promise<AiCallResult> => {
+    try {
+      const payload: Record<string, any> = {
         model,
         max_tokens: 4096,
         temperature: 0.2,
         system: systemPrompt,
         messages: [{ role: "user", content: userContent }],
+      };
+      if (withSearch) {
+        payload.tools = [
+          { type: "web_search_20250305", name: "web_search", max_uses: 5 },
+        ];
+      }
+      const resp = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => "");
+        return {
+          text: "",
+          model,
+          provider: "anthropic",
+          tier_used: "byok",
+          error: `HTTP ${resp.status}: ${errText.slice(0, 220)}`,
+        };
+      }
+      const data = await resp.json();
+      const text = (data?.content || [])
+        .map((c: any) => (c?.type === "text" ? c.text : ""))
+        .join("")
+        .trim();
+      return {
+        text,
+        model,
+        provider: "anthropic",
+        tier_used: "byok",
+        token_usage: {
+          input: data?.usage?.input_tokens,
+          output: data?.usage?.output_tokens,
+          total:
+            (data?.usage?.input_tokens || 0) + (data?.usage?.output_tokens || 0),
+        },
+        error: text ? undefined : "Empty response from Anthropic",
+      };
+    } catch (err: any) {
+      return {
+        text: "",
+        model,
+        provider: "anthropic",
+        tier_used: "byok",
+        error: err?.message || "Anthropic request failed",
+      };
+    }
+  };
+
+  const first = await sendOnce(enableWebSearch);
+  if (first.error && enableWebSearch && first.error.includes("HTTP 400")) {
+    // Graceful fallback if this Anthropic org/key doesn't have web_search enabled
+    return sendOnce(false);
+  }
+  return first;
+}
+
+/**
+ * Call OpenAI / xAI Responses API with native `web_search` tool enabled.
+ */
+async function callResponsesApiWithSearch(
+  provider: ByokProvider,
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userContent: string
+): Promise<AiCallResult> {
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/responses`;
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        instructions: systemPrompt,
+        input: userContent,
+        tools: [{ type: "web_search" }],
       }),
     });
     if (!resp.ok) {
@@ -979,36 +1165,40 @@ async function callAnthropic(
       return {
         text: "",
         model,
-        provider: "anthropic",
+        provider,
         tier_used: "byok",
-        error: `HTTP ${resp.status}: ${errText.slice(0, 200)}`,
+        error: `HTTP ${resp.status}: ${errText.slice(0, 220)}`,
       };
     }
     const data = await resp.json();
-    const text = (data?.content || [])
-      .map((c: any) => (c?.type === "text" ? c.text : ""))
-      .join("")
-      .trim();
+    // Responses API returns `output_text` or `output[].content[].text`
+    let text = typeof data?.output_text === "string" ? data.output_text.trim() : "";
+    if (!text && Array.isArray(data?.output)) {
+      text = data.output
+        .flatMap((o: any) => (Array.isArray(o?.content) ? o.content : []))
+        .map((c: any) => (typeof c?.text === "string" ? c.text : ""))
+        .join("")
+        .trim();
+    }
     return {
       text,
       model,
-      provider: "anthropic",
+      provider,
       tier_used: "byok",
       token_usage: {
         input: data?.usage?.input_tokens,
         output: data?.usage?.output_tokens,
-        total:
-          (data?.usage?.input_tokens || 0) + (data?.usage?.output_tokens || 0),
+        total: data?.usage?.total_tokens,
       },
-      error: text ? undefined : "Empty response from Anthropic",
+      error: text ? undefined : `Empty response from ${provider} responses API`,
     };
   } catch (err: any) {
     return {
       text: "",
       model,
-      provider: "anthropic",
+      provider,
       tier_used: "byok",
-      error: err?.message || "Anthropic request failed",
+      error: err?.message || `${provider} responses request failed`,
     };
   }
 }
@@ -1019,7 +1209,8 @@ async function callOpenAICompatible(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  userContent: string
+  userContent: string,
+  enableWebSearch: boolean
 ): Promise<AiCallResult> {
   if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
     return {
@@ -1040,6 +1231,25 @@ async function callOpenAICompatible(
     };
   }
 
+  // OpenAI & xAI native web search via /v1/responses (falls back to chat/completions on error)
+  if (enableWebSearch && (provider === "openai" || provider === "xai") && apiKey) {
+    const searchRes = await callResponsesApiWithSearch(
+      provider,
+      baseUrl,
+      apiKey,
+      model,
+      systemPrompt,
+      userContent
+    );
+    if (!searchRes.error) return searchRes;
+  }
+
+  // OpenRouter supports universal web grounding on any model via `:online` suffix
+  const effectiveModel =
+    provider === "openrouter" && enableWebSearch && !model.endsWith(":online")
+      ? `${model}:online`
+      : model;
+
   const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -1054,7 +1264,7 @@ async function callOpenAICompatible(
   }
 
   const bodyObj: Record<string, any> = {
-    model,
+    model: effectiveModel,
     temperature: 0.2,
     messages: [
       { role: "system", content: systemPrompt },
@@ -1062,7 +1272,6 @@ async function callOpenAICompatible(
     ],
   };
 
-  // JSON mode is widely supported by OpenAI, xAI, DeepSeek, Mistral, and Groq
   if (["openai", "xai", "deepseek", "mistral", "groq"].includes(provider)) {
     bodyObj.response_format = { type: "json_object" };
   }
@@ -1077,7 +1286,7 @@ async function callOpenAICompatible(
       const errText = await resp.text().catch(() => "");
       return {
         text: "",
-        model,
+        model: effectiveModel,
         provider,
         tier_used: "byok",
         error: `HTTP ${resp.status}: ${errText.slice(0, 220)}`,
@@ -1087,7 +1296,7 @@ async function callOpenAICompatible(
     const text = (data?.choices?.[0]?.message?.content || "").trim();
     return {
       text,
-      model,
+      model: effectiveModel,
       provider,
       tier_used: "byok",
       token_usage: {
@@ -1100,7 +1309,7 @@ async function callOpenAICompatible(
   } catch (err: any) {
     return {
       text: "",
-      model,
+      model: effectiveModel,
       provider,
       tier_used: "byok",
       error: err?.message || `${provider} request failed`,
@@ -1308,7 +1517,8 @@ export async function generateDailyReportForUser(
   } else {
     const systemPrompt = buildDailyReviewSystemPrompt(
       settings.strictness_level,
-      rules
+      rules,
+      settings.enabled_categories
     );
     const aiRes = await callReasoningModel(settings, systemPrompt, digestText);
     modelUsed = `${aiRes.provider}:${aiRes.model}`;
