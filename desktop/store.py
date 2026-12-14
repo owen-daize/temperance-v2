@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from desktop import pii_scrubber
+
 IS_WINDOWS = sys.platform == "win32"
 
 
@@ -107,6 +109,15 @@ def enqueue_event(
 ) -> None:
     ts = timestamp or utc_now_iso()
     meta_str = json.dumps(metadata) if metadata else None
+    scrub_on = get_setting("pii_scrubbing_enabled", "1") != "0"
+    p_terms = get_personal_redaction_terms()
+    clean_title = pii_scrubber.scrub_text(title, p_terms, scrub_on) if title else None
+    clean_url = pii_scrubber.scrub_url(url, p_terms, scrub_on) if url else None
+    clean_snippet = (
+        None
+        if pii_scrubber.is_sensitive_snippet_domain(domain)
+        else (pii_scrubber.scrub_text(snippet, p_terms, scrub_on) if snippet else None)
+    )
     with get_conn() as conn:
         conn.execute(
             """
@@ -119,9 +130,9 @@ def enqueue_event(
                 event_type,
                 (app_name or "")[:120] or None,
                 (domain or "")[:200] or None,
-                (title or "")[:300] or None,
-                (url or "")[:600] or None,
-                (snippet or "")[:800] or None,
+                (clean_title or "")[:300] or None,
+                (clean_url or "")[:600] or None,
+                (clean_snippet or "")[:800] or None,
                 max(0, int(duration_sec or 0)),
                 meta_str,
             ),
@@ -170,6 +181,19 @@ def pending_count() -> int:
     with get_conn() as conn:
         row = conn.execute("SELECT COUNT(*) AS c FROM event_queue").fetchone()
         return int(row["c"]) if row else 0
+
+
+def get_personal_redaction_terms() -> list[str]:
+    raw = get_setting("personal_redaction_terms_json", "[]")
+    try:
+        parsed = json.loads(raw)
+        return [str(x) for x in parsed] if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def set_personal_redaction_terms(terms: list[str]) -> None:
+    set_setting("personal_redaction_terms_json", json.dumps(terms))
 
 
 def get_exempt_apps() -> list[dict[str, Any]]:

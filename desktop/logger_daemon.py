@@ -157,6 +157,14 @@ def sync_queued_events() -> int:
                 data = resp.json()
                 if isinstance(data.get("exempt_apps"), list):
                     store.set_exempt_apps(data["exempt_apps"])
+                if isinstance(data.get("pii_scrubbing_enabled"), bool):
+                    store.set_setting(
+                        "pii_scrubbing_enabled", "1" if data["pii_scrubbing_enabled"] else "0"
+                    )
+                if isinstance(data.get("personal_redaction_terms"), list):
+                    store.set_personal_redaction_terms(
+                        [str(t) for t in data["personal_redaction_terms"]]
+                    )
             except Exception:
                 pass
             store.set_setting("last_sync_at", store.utc_now_iso())
@@ -350,7 +358,64 @@ def _get_active_window() -> tuple[str, str] | None:
         except Exception:
             return None
 
-    # Linux (X11 via xdotool)
+    # Linux: Wayland compositors first (Hyprland, Sway, KDE kdotool), then X11/XWayland xdotool
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland":
+        # 1. Hyprland
+        try:
+            out = subprocess.run(
+                ["hyprctl", "activewindow", "-j"],
+                capture_output=True, text=True, timeout=2,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                info = json.loads(out.stdout)
+                app = str(info.get("class") or info.get("initialClass") or "").strip()
+                title = str(info.get("title") or "").strip()
+                if app or title:
+                    return (app or "unknown", title)
+        except Exception:
+            pass
+
+        # 2. Sway / wlroots swaymsg
+        try:
+            out = subprocess.run(
+                ["swaymsg", "-t", "get_tree"],
+                capture_output=True, text=True, timeout=2,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                tree = json.loads(out.stdout)
+                stack = [tree]
+                while stack:
+                    node = stack.pop()
+                    if node.get("focused"):
+                        app = str(node.get("app_id") or (node.get("window_properties") or {}).get("class") or "unknown")
+                        title = str(node.get("name") or "")
+                        return (app, title)
+                    stack.extend(node.get("nodes") or [])
+                    stack.extend(node.get("floating_nodes") or [])
+        except Exception:
+            pass
+
+        # 3. KDE Plasma Wayland (kdotool)
+        try:
+            wid = subprocess.run(
+                ["kdotool", "getactivewindow"],
+                capture_output=True, text=True, timeout=2,
+            ).stdout.strip()
+            if wid:
+                title = subprocess.run(
+                    ["kdotool", "getwindowname", wid],
+                    capture_output=True, text=True, timeout=2,
+                ).stdout.strip()
+                app = subprocess.run(
+                    ["kdotool", "getwindowclassname", wid],
+                    capture_output=True, text=True, timeout=2,
+                ).stdout.strip() or "unknown"
+                if app or title:
+                    return (app, title)
+        except Exception:
+            pass
+
+    # Linux X11 / XWayland via xdotool
     try:
         env = os.environ.copy()
         env.setdefault("DISPLAY", ":0")

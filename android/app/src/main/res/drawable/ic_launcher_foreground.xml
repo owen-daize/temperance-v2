@@ -1,31 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Temperance Equilibrium Horizon emblem (centered inside 108dp adaptive safe zone). -->
+<!-- Temperance sleek geometric T monogram (centered in 108dp adaptive safe zone). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Open equilibrium halo arc -->
+    <!-- Top rounded bar -->
     <path
-        android:pathData="M65.39,40.42 A18.5,18.5 0 1,1 42.61,40.42"
-        android:strokeColor="#d8b85c"
-        android:strokeWidth="3.3"
-        android:strokeLineCap="round" />
-    <!-- True-north poised chevron -->
+        android:fillColor="#e0c26c"
+        android:pathData="M40.75,39 L67.25,39 A3.75,3.75 0 0,1 71,42.75 L71,42.75 A3.75,3.75 0 0,1 67.25,46.5 L40.75,46.5 A3.75,3.75 0 0,1 37,42.75 L37,42.75 A3.75,3.75 0 0,1 40.75,39 Z" />
+    <!-- Separated vertical pillar -->
     <path
-        android:pathData="M45.5,53.5 L54.0,38.2 L62.5,53.5"
-        android:strokeColor="#e2c36b"
-        android:strokeWidth="3.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <!-- Level balance beam -->
-    <path
-        android:pathData="M43.0,60.2 L65.0,60.2"
-        android:strokeColor="#d8b85c"
-        android:strokeWidth="3.3"
-        android:strokeLineCap="round" />
-    <!-- Fulcrum anchor point -->
-    <path
-        android:fillColor="#d8b85c"
-        android:pathData="M54.0,64.2 A2.6,2.6 0 1,0 54.0,69.4 A2.6,2.6 0 1,0 54.0,64.2 Z" />
+        android:fillColor="#d4b254"
+        android:pathData="M54,51 A3.75,3.75 0 0,1 57.75,54.75 L57.75,67.25 A3.75,3.75 0 0,1 54,71 A3.75,3.75 0 0,1 50.25,67.25 L50.25,54.75 A3.75,3.75 0 0,1 54,51 Z" />
 </vector>

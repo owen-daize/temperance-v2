@@ -1,0 +1,76 @@
+name: Temperance v2 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  webapp:
+    name: Webapp (TypeScript & Next.js Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: webapp/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  desktop-and-extensions:
+    name: Desktop Python & Browser Extensions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Compile-check desktop modules & run PII/exemption unit tests
+        run: |
+          python3 -m py_compile desktop/*.py
+          bash -n desktop/install_linux.sh desktop/uninstall_linux.sh
+          TEMPERANCE_V2_DATA_DIR=/tmp/ci_temp python3 -c "
+          from desktop import pii_scrubber, store
+          store.init_db()
+          assert '[EMAIL]' in pii_scrubber.scrub_text('Contact jane.doe@example.com now')
+          assert '[PHONE]' in pii_scrubber.scrub_text('Call 555-867-5309 today')
+          assert '[ADDRESS]' in pii_scrubber.scrub_text('Ship to 1234 Oakwood Ave Apt 4B')
+          assert '[PRIVATE]' in pii_scrubber.scrub_text('Meeting with Acme Corp', ['Acme Corp'])
+          assert 'q=recipes' in pii_scrubber.scrub_url('https://google.com/search?q=recipes&token=secret1234567890')
+          assert 'secret1234567890' not in pii_scrubber.scrub_url('https://google.com/search?q=recipes&token=secret1234567890')
+          store.set_exempt_apps([{'app_identifier': 'keepassxc', 'display_name': 'KeePassXC', 'platform': 'linux', 'reason': 'Passwords'}])
+          assert store.is_app_exempt('keepassxc', 'Vault')
+          assert not store.is_app_exempt('steam', 'Steam')
+          print('Desktop unit checks passed')
+          "
+      - name: Validate extension manifests & JS syntax
+        run: |
+          node --check extension-chromium/background.js extension-chromium/content.js
+          node --check extension-firefox/background.js extension-firefox/content.js
+          python3 -c "import json; [json.load(open(p)) for p in ['extension-chromium/manifest.json', 'extension-firefox/manifest.json']]"
+
+  android:
+    name: Android Kotlin Compile
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile Android debug Kotlin sources
+        run: ./gradlew :app:compileDebugKotlin --no-daemon

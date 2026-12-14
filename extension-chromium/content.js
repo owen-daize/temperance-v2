@@ -5,12 +5,26 @@
  * Never reads form inputs, password fields, or full private message threads.
  */
 
+const SENSITIVE_SNIPPET_HOSTS = [
+  "chase.com", "bankofamerica.com", "wellsfargo.com", "capitalone.com", "citi.com",
+  "paypal.com", "venmo.com", "fidelity.com", "vanguard.com", "schwab.com",
+  "bitwarden.com", "1password.com", "lastpass.com", "dashlane.com",
+  "mail.google.com", "outlook.live.com", "outlook.office.com", "mail.proton.me", "mail.yahoo.com",
+  "mychart", "patientportal", "turbotax.intuit.com", "hrblock.com", "irs.gov", "adp.com", "gusto.com",
+];
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.action !== "getBriefSummary") return false;
 
-  const host = window.location.hostname;
+  const host = (window.location.hostname || "").toLowerCase();
   if (host === "127.0.0.1" || host === "localhost") {
     sendResponse({ title: "", snippet: "" });
+    return true;
+  }
+
+  // Never scrape private text bodies on banking, webmail, medical, password-manager, or tax portals
+  if (SENSITIVE_SNIPPET_HOSTS.some((p) => host.includes(p))) {
+    sendResponse({ title: (document.title || "").slice(0, 120), snippet: "" });
     return true;
   }
 

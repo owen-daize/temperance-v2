@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiKeyFromRequest, deviceFromApiKey } from "@/lib/auth";
 import { ensureDb, execute, queryAll } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
+import { getAiUserSettings } from "@/lib/ai-review";
+import { isSensitiveSnippetDomain, scrubPiiText, scrubPiiUrl } from "@/lib/pii";
 
 const VALID_EVENT_TYPES = new Set([
   "page_visit",
@@ -64,13 +66,16 @@ export async function POST(req: NextRequest) {
       [now, platform, clientVersion, device.id]
     );
 
-    // Fetch active app exemptions for this device's platform so loggers stay in sync
-    const exemptRows = await queryAll(
-      `SELECT id, app_identifier, display_name, platform, reason
-       FROM app_exemptions
-       WHERE user_id = ? AND (platform = 'all' OR platform = ?)`,
-      [device.user_id, platform || "all"]
-    );
+    // Fetch active app exemptions + privacy scrubbing settings so loggers stay in sync
+    const [exemptRows, aiSettings] = await Promise.all([
+      queryAll(
+        `SELECT id, app_identifier, display_name, platform, reason
+         FROM app_exemptions
+         WHERE user_id = ? AND (platform = 'all' OR platform = ?)`,
+        [device.user_id, platform || "all"]
+      ),
+      getAiUserSettings(device.user_id),
+    ]);
     const exemptApps = exemptRows.map((r) => ({
       id: Number(r.id),
       app_identifier: String(r.app_identifier),
@@ -78,10 +83,18 @@ export async function POST(req: NextRequest) {
       platform: String(r.platform),
       reason: String(r.reason || ""),
     }));
+    const piiEnabled = aiSettings.pii_scrubbing_enabled;
+    const personalTerms = aiSettings.personal_redaction_terms;
 
     const rawEvents = Array.isArray(body?.events) ? body.events : [];
     if (rawEvents.length === 0) {
-      return NextResponse.json({ ok: true, ingested: 0, exempt_apps: exemptApps });
+      return NextResponse.json({
+        ok: true,
+        ingested: 0,
+        exempt_apps: exemptApps,
+        pii_scrubbing_enabled: piiEnabled,
+        personal_redaction_terms: personalTerms,
+      });
     }
 
     // Cap batch size per request to prevent abuse
@@ -96,10 +109,21 @@ export async function POST(req: NextRequest) {
       const ts = typeof ev?.timestamp === "string" && ev.timestamp ? ev.timestamp : now;
       const appName = typeof ev?.app_name === "string" ? ev.app_name.slice(0, 120) : null;
       const domain = typeof ev?.domain === "string" ? ev.domain.slice(0, 200) : null;
-      const title = typeof ev?.title === "string" && ev.title ? encrypt(ev.title.slice(0, 300)) : null;
-      const url = typeof ev?.url === "string" && ev.url ? encrypt(ev.url.slice(0, 600)) : null;
-      const snippet =
-        typeof ev?.snippet === "string" && ev.snippet ? encrypt(ev.snippet.slice(0, 800)) : null;
+      const cleanTitle =
+        typeof ev?.title === "string" && ev.title
+          ? scrubPiiText(ev.title.slice(0, 300), personalTerms, piiEnabled)
+          : null;
+      const cleanUrl =
+        typeof ev?.url === "string" && ev.url
+          ? scrubPiiUrl(ev.url.slice(0, 600), personalTerms, piiEnabled)
+          : null;
+      const cleanSnippet =
+        typeof ev?.snippet === "string" && ev.snippet && !isSensitiveSnippetDomain(domain)
+          ? scrubPiiText(ev.snippet.slice(0, 800), personalTerms, piiEnabled)
+          : null;
+      const title = cleanTitle ? encrypt(cleanTitle) : null;
+      const url = cleanUrl ? encrypt(cleanUrl) : null;
+      const snippet = cleanSnippet ? encrypt(cleanSnippet) : null;
       const durationSec = Math.max(0, Math.min(86400, Number(ev?.duration_sec || 0) || 0));
       const metadata =
         ev?.metadata && typeof ev.metadata === "object"
@@ -132,7 +156,13 @@ export async function POST(req: NextRequest) {
       await client.batch(stmts, "write");
     }
 
-    return NextResponse.json({ ok: true, ingested: stmts.length, exempt_apps: exemptApps });
+    return NextResponse.json({
+      ok: true,
+      ingested: stmts.length,
+      exempt_apps: exemptApps,
+      pii_scrubbing_enabled: piiEnabled,
+      personal_redaction_terms: personalTerms,
+    });
   } catch (err: any) {
     console.error("POST /api/v2/ingest error:", err);
     return NextResponse.json({ error: err?.message || "Ingest failed" }, { status: 500 });

@@ -1,19 +1,43 @@
 import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-import { queryAll, execute } from "@/lib/db";
-import { generateDailyReportForUser } from "@/lib/ai-review";
+import { queryAll, queryOne, execute } from "@/lib/db";
+import { generateDailyReportForUser, getAiUserSettings } from "@/lib/ai-review";
 import { dispatchDailyReportNotifications } from "@/lib/notify";
+
+function getUserLocalHourAndDate(tz: string, now: Date): { hour: number; dateStr: string } {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hour12: false,
+    }).formatToParts(now);
+    const get = (type: string) => parts.find((p) => p.type === type)?.value || "";
+    const hour = Number(get("hour")) % 24;
+    const dateStr = `${get("year")}-${get("month")}-${get("day")}`;
+    return { hour, dateStr };
+  } catch {
+    return {
+      hour: now.getUTCHours(),
+      dateStr: now.toISOString().slice(0, 10),
+    };
+  }
+}
 
 /**
  * GET /api/v2/reports/cron
  *
- * Daily scheduled endpoint (called by Vercel Cron or an external scheduler
- * with `Authorization: Bearer $CRON_SECRET`).
- *
- * Reviews the day's logged activity for every active Temperance user across
- * all their linked devices, generates one daily report per user, and sends
- * Email and/or Push notifications to both the user and their partner.
+ * Scheduled daily report dispatcher.
+ * Supports two invocation modes:
+ *   1. `?hourly=1` (Hourly GitHub Actions / Vercel Pro / cron-job.org):
+ *      Matches each user's local `report_hour` in their configured `timezone`
+ *      and skips users who already received a report for that local date.
+ *   2. Default (Vercel Hobby daily 03:00 UTC fallback):
+ *      Generates today's/yesterday's report for every active user who has not
+ *      yet received a report for that date.
  */
 export async function GET(req: Request) {
   const authHeader = req.headers.get("authorization");
@@ -21,18 +45,14 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Review yesterday (UTC) if running early morning, or today if running late evening
   const url = new URL(req.url);
   const explicitDate = url.searchParams.get("date");
+  const hourlyMode = url.searchParams.get("hourly") === "1";
   const nowUtc = new Date();
-  const defaultDate =
+  const fallbackDate =
     nowUtc.getUTCHours() < 12
       ? new Date(nowUtc.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
       : nowUtc.toISOString().slice(0, 10);
-  const reportDate =
-    explicitDate && /^\d{4}-\d{2}-\d{2}$/.test(explicitDate)
-      ? explicitDate
-      : defaultDate;
 
   const users = await queryAll(
     `SELECT DISTINCT u.id FROM users u
@@ -44,7 +64,33 @@ export async function GET(req: Request) {
   for (const row of users) {
     const uid = Number(row.id);
     try {
-      const out = await generateDailyReportForUser(uid, reportDate);
+      const settings = await getAiUserSettings(uid);
+      const local = getUserLocalHourAndDate(settings.timezone, nowUtc);
+
+      if (hourlyMode && local.hour !== settings.report_hour) {
+        continue;
+      }
+
+      const targetDate =
+        explicitDate && /^\d{4}-\d{2}-\d{2}$/.test(explicitDate)
+          ? explicitDate
+          : hourlyMode
+          ? local.dateStr
+          : fallbackDate;
+
+      // Skip if this user's report for targetDate was already generated and delivered
+      if (!explicitDate) {
+        const already = await queryOne(
+          "SELECT id FROM daily_reports WHERE user_id = ? AND report_date = ? AND (emailed_at IS NOT NULL OR pushed_at IS NOT NULL)",
+          [uid, targetDate]
+        );
+        if (already) {
+          results.push({ userId: uid, skipped: true, reason: "already_delivered", date: targetDate });
+          continue;
+        }
+      }
+
+      const out = await generateDailyReportForUser(uid, targetDate);
       const notif = await dispatchDailyReportNotifications(
         uid,
         out.reportDate,
@@ -62,6 +108,8 @@ export async function GET(req: Request) {
       results.push({
         userId: uid,
         ok: true,
+        date: out.reportDate,
+        timezone: settings.timezone,
         status: out.report.overall_status,
         model: out.modelUsed,
         ...notif,
@@ -72,5 +120,10 @@ export async function GET(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, report_date: reportDate, count: results.length, results });
+  return NextResponse.json({
+    ok: true,
+    mode: hourlyMode ? "hourly_timezone" : "daily_fallback",
+    count: results.length,
+    results,
+  });
 }

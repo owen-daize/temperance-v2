@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne } from "@/lib/db";
 import { verifyPassword, createToken } from "@/lib/auth";
+import { checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 import { cookies } from "next/headers";
 
 export async function POST(req: NextRequest) {
@@ -9,6 +10,15 @@ export async function POST(req: NextRequest) {
 
     if (!email || !password) {
       return NextResponse.json({ error: "Email and password required" }, { status: 400 });
+    }
+
+    const ip = clientIpFromHeaders(req.headers);
+    const rl = await checkRateLimit(`login:${ip}:${String(email).toLowerCase()}`, 15, 900);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many sign-in attempts. Please try again in ${Math.ceil(rl.retryAfterSec / 60)} minute(s).` },
+        { status: 429 }
+      );
     }
 
     const user = await queryOne(

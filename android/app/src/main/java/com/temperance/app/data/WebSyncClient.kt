@@ -218,6 +218,14 @@ class WebSyncClient(private val config: ConfigRepository) {
     var cachedExemptPackages: Set<String> = emptySet()
         private set
 
+    @Volatile
+    var piiScrubbingEnabled: Boolean = true
+        private set
+
+    @Volatile
+    var personalRedactionTerms: List<String> = emptyList()
+        private set
+
     suspend fun ingestV2Events(
         events: List<Map<String, Any?>>,
         clientVersion: String = "2.0.0",
@@ -247,6 +255,13 @@ class WebSyncClient(private val config: ConfigRepository) {
                             cachedExemptPackages = exemptList.mapNotNull { item ->
                                 (item as? Map<*, *>)?.get("app_identifier")?.toString()?.trim()?.lowercase()
                             }.filter { it.isNotBlank() }.toSet()
+                        }
+                        (map?.get("pii_scrubbing_enabled") as? Boolean)?.let {
+                            piiScrubbingEnabled = it
+                        }
+                        (map?.get("personal_redaction_terms") as? List<*>)?.let { terms ->
+                            personalRedactionTerms = terms.mapNotNull { it?.toString()?.trim() }
+                                .filter { it.length >= 3 }
                         }
                     } catch (_: Exception) {}
                 }

@@ -3,6 +3,7 @@ export const dynamic = "force-dynamic";
 import { getCurrentUser, getMonitoredUsers } from "@/lib/auth";
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
+import { sanitizePersonalTerms } from "@/lib/pii";
 import {
   getAiUserSettings,
   STRICTNESS_DESCRIPTIONS,
@@ -62,6 +63,8 @@ export async function GET(req: NextRequest) {
         has_byok_api_key: Boolean(s.byok_api_key),
         managed_fallback_enabled: s.managed_fallback_enabled,
         enable_web_grounding: s.enable_web_grounding,
+        pii_scrubbing_enabled: s.pii_scrubbing_enabled,
+        personal_redaction_terms: s.personal_redaction_terms,
         report_hour: s.report_hour,
         timezone: s.timezone,
         server_managed_available: Boolean(process.env.AI_PROVIDER_KEY),
@@ -161,6 +164,18 @@ export async function PUT(req: NextRequest) {
         : existing.enable_web_grounding
         ? 1
         : 0;
+    const piiScrubbingEnabled =
+      typeof body?.pii_scrubbing_enabled === "boolean"
+        ? body.pii_scrubbing_enabled
+          ? 1
+          : 0
+        : existing.pii_scrubbing_enabled
+        ? 1
+        : 0;
+    const personalTerms = Array.isArray(body?.personal_redaction_terms)
+      ? sanitizePersonalTerms(body.personal_redaction_terms)
+      : existing.personal_redaction_terms;
+    const encryptedPersonalTerms = encrypt(JSON.stringify(personalTerms));
     const reportHour =
       typeof body?.report_hour === "number" && body.report_hour >= 0 && body.report_hour <= 23
         ? Math.floor(body.report_hour)
@@ -175,8 +190,9 @@ export async function PUT(req: NextRequest) {
     await execute(
       `INSERT INTO ai_user_settings (
          user_id, strictness_level, enabled_categories, ai_tier, byok_provider, byok_model, byok_base_url, byok_api_key,
-         managed_fallback_enabled, enable_web_grounding, report_hour, timezone, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         managed_fallback_enabled, enable_web_grounding, pii_scrubbing_enabled, personal_redaction_terms,
+         report_hour, timezone, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          strictness_level=excluded.strictness_level,
          enabled_categories=excluded.enabled_categories,
@@ -187,6 +203,8 @@ export async function PUT(req: NextRequest) {
          byok_api_key=excluded.byok_api_key,
          managed_fallback_enabled=excluded.managed_fallback_enabled,
          enable_web_grounding=excluded.enable_web_grounding,
+         pii_scrubbing_enabled=excluded.pii_scrubbing_enabled,
+         personal_redaction_terms=excluded.personal_redaction_terms,
          report_hour=excluded.report_hour,
          timezone=excluded.timezone,
          updated_at=excluded.updated_at`,
@@ -201,11 +219,26 @@ export async function PUT(req: NextRequest) {
         encryptedKey,
         managedFallback,
         enableGrounding,
+        piiScrubbingEnabled,
+        encryptedPersonalTerms,
         reportHour,
         timezone,
         now,
       ]
     );
+
+    // Notify partner transparently if personal redaction terms changed
+    const prevTermsSig = JSON.stringify(existing.personal_redaction_terms.map((t) => t.toLowerCase()).sort());
+    const nextTermsSig = JSON.stringify(personalTerms.map((t) => t.toLowerCase()).sort());
+    if (prevTermsSig !== nextTermsSig) {
+      await dispatchImmediatePartnerAlert(user.id, {
+        subject: `${user.email} updated Personal Privacy Redaction terms`,
+        headline: `Personal Privacy Redaction Updated (${personalTerms.length} term${personalTerms.length === 1 ? "" : "s"})`,
+        detail: `${user.email} updated their personal PII redaction list (${personalTerms.length} custom term(s) active). Note: Personal redaction only scrubs titles, URL paths, and snippets — website domains and app names are never redacted.`,
+        severity: "info",
+        mandatory: true,
+      });
+    }
 
     // Notify partner if any previously enabled vice category was turned off
     const removedVices = existing.enabled_categories.filter(

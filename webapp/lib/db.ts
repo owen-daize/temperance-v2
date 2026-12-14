@@ -342,6 +342,8 @@ async function initDb(client: Client) {
       byok_api_key             TEXT,
       managed_fallback_enabled INTEGER NOT NULL DEFAULT 0,
       enable_web_grounding     INTEGER NOT NULL DEFAULT 1,
+      pii_scrubbing_enabled    INTEGER NOT NULL DEFAULT 1,
+      personal_redaction_terms TEXT NOT NULL DEFAULT '[]',
       report_hour              INTEGER NOT NULL DEFAULT 22,
       timezone                 TEXT NOT NULL DEFAULT 'America/New_York',
       updated_at               TEXT NOT NULL
@@ -371,6 +373,12 @@ async function initDb(client: Client) {
       UNIQUE(user_id, app_identifier, platform)
     );
     CREATE INDEX IF NOT EXISTS idx_v2_exemptions_user ON app_exemptions(user_id);
+
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      bucket_key   TEXT PRIMARY KEY,
+      window_start INTEGER NOT NULL,
+      hit_count    INTEGER NOT NULL DEFAULT 1
+    );
   `);
 
   // Migrations — add columns that may be missing from older databases
@@ -389,6 +397,8 @@ async function initDb(client: Client) {
     "ALTER TABLE ai_user_settings ADD COLUMN byok_base_url TEXT",
     "ALTER TABLE ai_user_settings ADD COLUMN enabled_categories TEXT NOT NULL DEFAULT '[\"adult\"]'",
     "ALTER TABLE partner_invites ADD COLUMN direction TEXT NOT NULL DEFAULT 'request_partner'",
+    "ALTER TABLE ai_user_settings ADD COLUMN pii_scrubbing_enabled INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE ai_user_settings ADD COLUMN personal_redaction_terms TEXT NOT NULL DEFAULT '[]'",
   ];
   for (const sql of migrations) {
     try { await client.execute(sql); } catch (_) { /* column already exists */ }

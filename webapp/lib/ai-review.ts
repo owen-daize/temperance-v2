@@ -19,6 +19,7 @@
 
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { encrypt, decrypt } from "@/lib/crypto";
+import { scrubPiiText, scrubPiiUrl, isSensitiveSnippetDomain, sanitizePersonalTerms } from "@/lib/pii";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -279,6 +280,8 @@ export interface AiUserSettings {
   byok_api_key: string | null; // decrypted in-memory only
   managed_fallback_enabled: boolean;
   enable_web_grounding: boolean;
+  pii_scrubbing_enabled: boolean;
+  personal_redaction_terms: string[];
   report_hour: number;
   timezone: string;
 }
@@ -437,6 +440,8 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
       byok_api_key: null,
       managed_fallback_enabled: false,
       enable_web_grounding: true,
+      pii_scrubbing_enabled: true,
+      personal_redaction_terms: [],
       report_hour: 22,
       timezone: "America/New_York",
     };
@@ -446,6 +451,15 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
   const tier = String(row.ai_tier || "managed");
   const provider = String(row.byok_provider || "gemini");
   const rawKey = row.byok_api_key ? decrypt(String(row.byok_api_key)) : null;
+
+  let personalTerms: string[] = [];
+  try {
+    const rawTerms = row.personal_redaction_terms ? String(row.personal_redaction_terms) : "[]";
+    const decTerms = rawTerms.startsWith("[") ? rawTerms : decrypt(rawTerms);
+    personalTerms = sanitizePersonalTerms(JSON.parse(decTerms || "[]"));
+  } catch {
+    personalTerms = [];
+  }
 
   let enabledCategories: ViceCategory[] = ["adult"];
   try {
@@ -473,6 +487,8 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
     byok_api_key: rawKey || null,
     managed_fallback_enabled: Number(row.managed_fallback_enabled || 0) === 1,
     enable_web_grounding: Number(row.enable_web_grounding ?? 1) === 1,
+    pii_scrubbing_enabled: Number(row.pii_scrubbing_enabled ?? 1) === 1,
+    personal_redaction_terms: personalTerms,
     report_hour: Number(row.report_hour ?? 22),
     timezone: String(row.timezone || "America/New_York"),
   };
@@ -1514,21 +1530,31 @@ export async function generateDailyReportForUser(
     last_seen: d.last_seen ? String(d.last_seen) : null,
   }));
 
-  const events: ActivityEventInput[] = eventRows.map((e) => ({
-    id: Number(e.id),
-    device_id: Number(e.device_id),
-    device_name: String(e.device_name || "Device"),
-    platform: String(e.device_platform || "unknown"),
-    timestamp: String(e.timestamp),
-    event_type: String(e.event_type) as ActivityEventInput["event_type"],
-    app_name: e.app_name ? String(e.app_name) : null,
-    domain: e.domain ? String(e.domain) : null,
-    title: e.title ? decrypt(String(e.title)) : null,
-    url: e.url ? decrypt(String(e.url)) : null,
-    snippet: e.snippet ? decrypt(String(e.snippet)) : null,
-    duration_sec: Number(e.duration_sec || 0),
-    metadata: e.metadata ? safeJsonParse(decrypt(String(e.metadata))) : null,
-  }));
+  const events: ActivityEventInput[] = eventRows.map((e) => {
+    const domain = e.domain ? String(e.domain) : null;
+    const rawTitle = e.title ? decrypt(String(e.title)) : null;
+    const rawUrl = e.url ? decrypt(String(e.url)) : null;
+    const rawSnippet = e.snippet ? decrypt(String(e.snippet)) : null;
+    const scrubOn = settings.pii_scrubbing_enabled;
+    const pTerms = settings.personal_redaction_terms;
+    return {
+      id: Number(e.id),
+      device_id: Number(e.device_id),
+      device_name: String(e.device_name || "Device"),
+      platform: String(e.device_platform || "unknown"),
+      timestamp: String(e.timestamp),
+      event_type: String(e.event_type) as ActivityEventInput["event_type"],
+      app_name: e.app_name ? String(e.app_name) : null,
+      domain,
+      title: scrubPiiText(rawTitle, pTerms, scrubOn),
+      url: scrubPiiUrl(rawUrl, pTerms, scrubOn),
+      snippet: isSensitiveSnippetDomain(domain)
+        ? null
+        : scrubPiiText(rawSnippet, pTerms, scrubOn),
+      duration_sec: Number(e.duration_sec || 0),
+      metadata: e.metadata ? safeJsonParse(decrypt(String(e.metadata))) : null,
+    };
+  });
 
   const { digestText, stats } = compileDailyDigest(dateStr, devices, events);
   const fullStats = { ...stats, report_date: dateStr };

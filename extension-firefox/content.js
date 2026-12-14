@@ -2,12 +2,24 @@
  * Temperance v2 — Compact Page Summary Extractor (Firefox Content Script)
  */
 
+const SENSITIVE_SNIPPET_HOSTS = [
+  "chase.com", "bankofamerica.com", "wellsfargo.com", "capitalone.com", "citi.com",
+  "paypal.com", "venmo.com", "fidelity.com", "vanguard.com", "schwab.com",
+  "bitwarden.com", "1password.com", "lastpass.com", "dashlane.com",
+  "mail.google.com", "outlook.live.com", "outlook.office.com", "mail.proton.me", "mail.yahoo.com",
+  "mychart", "patientportal", "turbotax.intuit.com", "hrblock.com", "irs.gov", "adp.com", "gusto.com",
+];
+
 browser.runtime.onMessage.addListener((message) => {
   if (message?.action !== "getBriefSummary") return;
 
-  const host = window.location.hostname;
+  const host = (window.location.hostname || "").toLowerCase();
   if (host === "127.0.0.1" || host === "localhost") {
     return Promise.resolve({ title: "", snippet: "" });
+  }
+
+  if (SENSITIVE_SNIPPET_HOSTS.some((p) => host.includes(p))) {
+    return Promise.resolve({ title: (document.title || "").slice(0, 120), snippet: "" });
   }
 
   const parts = [];

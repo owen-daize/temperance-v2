@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { queryOne, execute } from "@/lib/db";
 import { hashPassword, createToken } from "@/lib/auth";
 import { sendVerificationEmail } from "@/lib/email";
+import { checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 import { cookies } from "next/headers";
 
 export async function POST(req: NextRequest) {
@@ -10,6 +11,15 @@ export async function POST(req: NextRequest) {
 
     if (!email || !password) {
       return NextResponse.json({ error: "Email and password required" }, { status: 400 });
+    }
+
+    const ip = clientIpFromHeaders(req.headers);
+    const rl = await checkRateLimit(`register:${ip}`, 6, 3600);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many registration attempts from this network. Please wait before trying again." },
+        { status: 429 }
+      );
     }
 
     if (password.length < 8) {

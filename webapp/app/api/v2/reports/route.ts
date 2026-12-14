@@ -4,8 +4,9 @@ export const maxDuration = 60;
 import { getCurrentUser, getMonitoredUsers } from "@/lib/auth";
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
-import { generateDailyReportForUser } from "@/lib/ai-review";
+import { generateDailyReportForUser, getAiUserSettings } from "@/lib/ai-review";
 import { dispatchDailyReportNotifications } from "@/lib/notify";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 /** Resolve which userId the authenticated session is allowed to read reports for. */
 async function resolveTargetUserId(
@@ -177,6 +178,19 @@ export async function POST(req: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+    }
+
+    // Prevent runaway manual AI calls (4/day on Managed Gemini, 12/day on BYOK)
+    const userSettings = await getAiUserSettings(user.id);
+    const maxManual = userSettings.ai_tier === "managed" ? 4 : 12;
+    const rl = await checkRateLimit(`manual-report:${user.id}`, maxManual, 86400);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: `Daily manual review limit (${maxManual}/day) reached. Your scheduled daily review will still run automatically.`,
+        },
+        { status: 429 }
+      );
     }
 
     const out = await generateDailyReportForUser(user.id, reportDate);

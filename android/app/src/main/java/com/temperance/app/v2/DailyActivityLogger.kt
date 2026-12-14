@@ -52,20 +52,24 @@ class DailyActivityLogger(
         val url = snapshot.url?.trim()?.take(400)
         val domain = extractDomain(url)
 
-        val sensitive = pkg in sensitivePackages
-        val textSample = if (sensitive) "" else snapshot.visibleText
+        val sensitive = pkg in sensitivePackages || PiiScrubber.isSensitiveDomain(domain)
+        val scrubOn = webSync.piiScrubbingEnabled
+        val pTerms = webSync.personalRedactionTerms
+        val rawSample = if (sensitive) "" else snapshot.visibleText
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(400)
+        val textSample = PiiScrubber.scrubText(rawSample, pTerms, scrubOn) ?: ""
+        val cleanUrl = PiiScrubber.scrubUrl(url, pTerms, scrubOn)
 
-        val sig = "$pkg|${url ?: ""}|${textSample.take(80)}"
+        val sig = "$pkg|${cleanUrl ?: ""}|${textSample.take(80)}"
         if (sig == lastSignature && (now - lastEventMs) < DEDUP_WINDOW_MS) {
             return
         }
         lastSignature = sig
         lastEventMs = now
 
-        val eventType = if (!url.isNullOrBlank()) "page_visit" else "app_session"
+        val eventType = if (!cleanUrl.isNullOrBlank()) "page_visit" else "app_session"
         enqueue(
             mapOf(
                 "timestamp" to Instant.now().toString(),
@@ -73,7 +77,7 @@ class DailyActivityLogger(
                 "app_name" to pkg,
                 "domain" to domain,
                 "title" to (domain ?: pkg),
-                "url" to url,
+                "url" to cleanUrl,
                 "snippet" to textSample.ifBlank { null },
                 "duration_sec" to 0,
             )
@@ -83,7 +87,8 @@ class DailyActivityLogger(
         // on-device ML Kit OCR on a battery-friendly cooldown (25s).
         if (!sensitive && textSample.length < 40 && (now - lastOcrMs) >= OCR_COOLDOWN_MS) {
             lastOcrMs = now
-            val ocrText = ScreenTextOcrExtractor.captureAndExtractText()
+            val rawOcr = ScreenTextOcrExtractor.captureAndExtractText()
+            val ocrText = PiiScrubber.scrubText(rawOcr, pTerms, scrubOn)
             if (!ocrText.isNullOrBlank()) {
                 enqueue(
                     mapOf(

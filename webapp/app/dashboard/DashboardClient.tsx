@@ -273,6 +273,7 @@ export default function DashboardClient({
   // Progressive disclosure & new-user onboarding checklist
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [showAdvancedPolicy, setShowAdvancedPolicy] = useState(false);
+  const [personalTermsText, setPersonalTermsText] = useState("");
 
   // Account & Security state
   const [curPw, setCurPw] = useState("");
@@ -310,6 +311,9 @@ export default function DashboardClient({
     if (pRes.ok) {
       const d = await pRes.json();
       setPolicy(d.settings);
+      if (d.settings && Array.isArray(d.settings.personal_redaction_terms)) {
+        setPersonalTermsText(d.settings.personal_redaction_terms.join(", "));
+      }
       const catalog = Array.isArray(d.providers) ? d.providers : [];
       setProviderCatalog(catalog);
       setViceCatalog(Array.isArray(d.vice_categories) ? d.vice_categories : []);
@@ -468,6 +472,12 @@ export default function DashboardClient({
         byok_base_url: policy.byok_base_url || "",
         managed_fallback_enabled: policy.managed_fallback_enabled,
         enable_web_grounding: policy.enable_web_grounding,
+        pii_scrubbing_enabled: policy.pii_scrubbing_enabled !== false,
+        personal_redaction_terms: personalTermsText
+          .split(/[,\n]+/)
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 3)
+          .slice(0, 15),
         report_hour: Number(policy.report_hour),
         timezone: policy.timezone,
       };
@@ -1774,6 +1784,61 @@ export default function DashboardClient({
                       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                         <button onClick={handleSavePolicy} disabled={policySaving} style={primaryBtnStyle}>
                           {policySaving ? "Saving…" : "Save Advanced Settings"}
+                        </button>
+                        {policyMsg && <span style={{ fontSize: "0.92em", color: "var(--text-muted)" }}>{policyMsg}</span>}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Layer 1 & Layer 2 Privacy / PII Redaction */}
+                  {!isPartnerView && (
+                    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 18 }}>
+                      <h3 style={{ marginTop: 0, fontWeight: 500 }}>
+                        Privacy &amp; PII Redaction (Before AI Upload)
+                      </h3>
+                      <p style={{ color: "var(--text-muted)", marginTop: -6, fontSize: "0.92em" }}>
+                        Strips personal information on-device and server-side before your daily log is
+                        sent to the AI, without hiding domains, apps, or media titles needed for accurate review.
+                      </p>
+
+                      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer", marginBottom: 14 }}>
+                        <input
+                          type="checkbox"
+                          checked={policy.pii_scrubbing_enabled !== false}
+                          onChange={(e) =>
+                            setPolicy({ ...policy, pii_scrubbing_enabled: e.target.checked })
+                          }
+                          style={{ marginTop: 4 }}
+                        />
+                        <span>
+                          <strong>Layer 1 — Automatic Safe PII Scrubbing (Recommended)</strong>
+                          <div style={{ fontSize: "0.86em", color: "var(--text-muted)", marginTop: 2 }}>
+                            Redacts emails, phone numbers, SSNs, credit cards, API tokens, street addresses,
+                            OS usernames in paths, auth URL parameters, and private text on banking, webmail,
+                            medical, and tax sites.
+                          </div>
+                        </span>
+                      </label>
+
+                      <div style={{ marginBottom: 12 }}>
+                        <label style={labelStyle}>
+                          Layer 2 — Personal Privacy Words (optional, comma-separated, max 15)
+                        </label>
+                        <input
+                          value={personalTermsText}
+                          onChange={(e) => setPersonalTermsText(e.target.value)}
+                          placeholder="e.g. Jane Doe, Acme Corp, Oakwood Ave"
+                          style={inputStyle}
+                        />
+                        <div style={{ fontSize: "0.82em", color: "var(--text-muted)", marginTop: 4 }}>
+                          Replaced with <code>[PRIVATE]</code> inside titles, URL paths, and snippets only
+                          (never redacts website domains or app names). Updating this list notifies your partner.
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <button onClick={handleSavePolicy} disabled={policySaving} style={primaryBtnStyle}>
+                          {policySaving ? "Saving…" : "Save Privacy Settings"}
                         </button>
                         {policyMsg && <span style={{ fontSize: "0.92em", color: "var(--text-muted)" }}>{policyMsg}</span>}
                       </div>

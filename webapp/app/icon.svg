@@ -1,23 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#19233f"/>
-      <stop offset="100%" stop-color="#0d1324"/>
+      <stop offset="0%" stop-color="#18223d"/>
+      <stop offset="100%" stop-color="#0b1020"/>
     </linearGradient>
     <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ebd07d"/>
-      <stop offset="55%" stop-color="#c9a84c"/>
-      <stop offset="100%" stop-color="#b48d36"/>
+      <stop offset="0%" stop-color="#f0d78c"/>
+      <stop offset="55%" stop-color="#d4b254"/>
+      <stop offset="100%" stop-color="#b99238"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bgGrad)"/>
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="13.25" fill="none" stroke="#c9a84c" stroke-opacity="0.30" stroke-width="1.5"/>
-  <!-- Open equilibrium halo arc -->
-  <path d="M 43.39 18.42 A 18.5 18.5 0 1 1 20.61 18.42" stroke="url(#goldGrad)" stroke-width="3.2" stroke-linecap="round"/>
-  <!-- True-north poised chevron -->
-  <path d="M 23.5 31.5 L 32 16.2 L 40.5 31.5" stroke="url(#goldGrad)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Level balance beam -->
-  <line x1="21" y1="38.2" x2="43" y2="38.2" stroke="url(#goldGrad)" stroke-width="3.2" stroke-linecap="round"/>
-  <!-- Fulcrum anchor point -->
-  <circle cx="32" cy="44.8" r="2.5" fill="url(#goldGrad)"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bgGrad)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" fill="none" stroke="#d4b254" stroke-opacity="0.28" stroke-width="1.5"/>
+  <!-- Sleek geometric T: balanced top bar + cleanly separated pillar -->
+  <rect x="15" y="17" width="34" height="7.5" rx="3.75" fill="url(#goldGrad)"/>
+  <rect x="28.25" y="29" width="7.5" height="20" rx="3.75" fill="url(#goldGrad)"/>
 </svg>
