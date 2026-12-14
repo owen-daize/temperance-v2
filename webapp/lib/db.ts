@@ -337,6 +337,7 @@ async function initDb(client: Client) {
       ai_tier                  TEXT NOT NULL DEFAULT 'byok',
       byok_provider            TEXT NOT NULL DEFAULT 'gemini',
       byok_model               TEXT,
+      byok_base_url            TEXT,
       byok_api_key             TEXT,
       managed_fallback_enabled INTEGER NOT NULL DEFAULT 0,
       enable_web_grounding     INTEGER NOT NULL DEFAULT 1,
@@ -371,6 +372,7 @@ async function initDb(client: Client) {
     "ALTER TABLE devices ADD COLUMN logging_status TEXT NOT NULL DEFAULT 'active'",
     "ALTER TABLE devices ADD COLUMN logging_stopped_at TEXT",
     "ALTER TABLE devices ADD COLUMN client_version TEXT",
+    "ALTER TABLE ai_user_settings ADD COLUMN byok_base_url TEXT",
   ];
   for (const sql of migrations) {
     try { await client.execute(sql); } catch (_) { /* column already exists */ }

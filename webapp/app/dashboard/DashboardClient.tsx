@@ -212,7 +212,18 @@ export default function DashboardClient({
 
   // Policy & AI Memory state
   const [policy, setPolicy] = useState<any>(null);
-  const [policyDefaults, setPolicyDefaults] = useState<any>({});
+  const [providerCatalog, setProviderCatalog] = useState<
+    {
+      id: string;
+      label: string;
+      defaultModel: string;
+      baseUrl?: string;
+      requiresBaseUrl?: boolean;
+      supportsWebGrounding?: boolean;
+      models: { id: string; label: string }[];
+    }[]
+  >([]);
+  const [customModelMode, setCustomModelMode] = useState(false);
   const [byokKeyInput, setByokKeyInput] = useState("");
   const [policySaving, setPolicySaving] = useState(false);
   const [policyMsg, setPolicyMsg] = useState("");
@@ -262,7 +273,16 @@ export default function DashboardClient({
     if (pRes.ok) {
       const d = await pRes.json();
       setPolicy(d.settings);
-      setPolicyDefaults(d.defaults || {});
+      const catalog = Array.isArray(d.providers) ? d.providers : [];
+      setProviderCatalog(catalog);
+      if (d.settings) {
+        const entry = catalog.find((p: any) => p.id === d.settings.byok_provider);
+        const savedModel = d.settings.byok_model || "";
+        const isListed =
+          !savedModel ||
+          Boolean(entry?.models?.some((m: any) => m.id === savedModel));
+        setCustomModelMode(Boolean(entry?.requiresBaseUrl) || !isListed);
+      }
     }
     if (rRes.ok) {
       const d = await rRes.json();
@@ -360,6 +380,7 @@ export default function DashboardClient({
         ai_tier: policy.ai_tier,
         byok_provider: policy.byok_provider,
         byok_model: policy.byok_model,
+        byok_base_url: policy.byok_base_url || "",
         managed_fallback_enabled: policy.managed_fallback_enabled,
         enable_web_grounding: policy.enable_web_grounding,
         report_hour: Number(policy.report_hour),
@@ -1111,7 +1132,7 @@ export default function DashboardClient({
                     />{" "}
                     <strong>Free — Bring Your Own API Key</strong>
                     <div style={{ fontSize: "0.85em", color: "var(--text-muted)", marginTop: 4 }}>
-                      Gemini (default), Anthropic Claude, or OpenAI.
+                      Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, or Custom (Ollama/vLLM/etc.).
                     </div>
                   </label>
 
@@ -1128,43 +1149,119 @@ export default function DashboardClient({
                   </label>
                 </div>
 
-                {policy.ai_tier === "byok" && (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 16 }}>
-                    <div>
-                      <label style={labelStyle}>Provider</label>
-                      <select
-                        value={policy.byok_provider}
-                        onChange={(e) => setPolicy({ ...policy, byok_provider: e.target.value })}
-                        style={inputStyle}
-                      >
-                        <option value="gemini">Google Gemini (Recommended)</option>
-                        <option value="anthropic">Anthropic Claude</option>
-                        <option value="openai">OpenAI</option>
-                      </select>
+                {policy.ai_tier === "byok" && (() => {
+                  const activeProv =
+                    providerCatalog.find((p) => p.id === policy.byok_provider) ||
+                    providerCatalog[0];
+                  const modelList = activeProv?.models || [];
+                  const effectiveModel = policy.byok_model || activeProv?.defaultModel || "";
+                  return (
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 16 }}>
+                      <div>
+                        <label style={labelStyle}>Provider</label>
+                        <select
+                          value={policy.byok_provider}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            const nextProv = providerCatalog.find((p) => p.id === nextId);
+                            setPolicy({
+                              ...policy,
+                              byok_provider: nextId,
+                              byok_model: nextProv?.defaultModel || "",
+                            });
+                            setCustomModelMode(Boolean(nextProv?.requiresBaseUrl));
+                          }}
+                          style={inputStyle}
+                        >
+                          {providerCatalog.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Model</label>
+                        {modelList.length > 0 && !customModelMode ? (
+                          <select
+                            value={
+                              modelList.some((m) => m.id === effectiveModel)
+                                ? effectiveModel
+                                : "__custom__"
+                            }
+                            onChange={(e) => {
+                              if (e.target.value === "__custom__") {
+                                setCustomModelMode(true);
+                              } else {
+                                setPolicy({ ...policy, byok_model: e.target.value });
+                              }
+                            }}
+                            style={inputStyle}
+                          >
+                            {modelList.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.label}
+                              </option>
+                            ))}
+                            <option value="__custom__">Other / Custom model ID…</option>
+                          </select>
+                        ) : (
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <input
+                              value={policy.byok_model || ""}
+                              onChange={(e) => setPolicy({ ...policy, byok_model: e.target.value })}
+                              placeholder={activeProv?.defaultModel || "e.g. llama3.3:70b or model-id"}
+                              style={inputStyle}
+                            />
+                            {modelList.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomModelMode(false);
+                                  setPolicy({ ...policy, byok_model: activeProv?.defaultModel || "" });
+                                }}
+                                style={subtleBtnStyle}
+                              >
+                                List
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {activeProv?.requiresBaseUrl && (
+                        <div>
+                          <label style={labelStyle}>OpenAI-Compatible Base URL</label>
+                          <input
+                            value={policy.byok_base_url || ""}
+                            onChange={(e) => setPolicy({ ...policy, byok_base_url: e.target.value })}
+                            placeholder="https://api.together.xyz/v1 or http://host:11434/v1"
+                            style={inputStyle}
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label style={labelStyle}>
+                          API Key{" "}
+                          {policy.has_byok_api_key
+                            ? "(saved — enter new key to replace)"
+                            : activeProv?.requiresBaseUrl
+                            ? "(optional for local Ollama)"
+                            : ""}
+                        </label>
+                        <input
+                          type="password"
+                          value={byokKeyInput}
+                          onChange={(e) => setByokKeyInput(e.target.value)}
+                          placeholder={policy.has_byok_api_key ? "••••••••••••••••" : "Paste your API key"}
+                          style={inputStyle}
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label style={labelStyle}>Model (leave blank for latest default)</label>
-                      <input
-                        value={policy.byok_model || ""}
-                        onChange={(e) => setPolicy({ ...policy, byok_model: e.target.value })}
-                        placeholder={policyDefaults[policy.byok_provider] || "gemini-4-hydrogen"}
-                        style={inputStyle}
-                      />
-                    </div>
-                    <div>
-                      <label style={labelStyle}>
-                        API Key {policy.has_byok_api_key ? "(saved — enter new key to replace)" : ""}
-                      </label>
-                      <input
-                        type="password"
-                        value={byokKeyInput}
-                        onChange={(e) => setByokKeyInput(e.target.value)}
-                        placeholder={policy.has_byok_api_key ? "••••••••••••••••" : "Paste your API key"}
-                        style={inputStyle}
-                      />
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
                   <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>

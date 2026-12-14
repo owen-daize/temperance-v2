@@ -24,7 +24,140 @@ import { encrypt, decrypt } from "@/lib/crypto";
 
 export type StrictnessLevel = "strict" | "moderate" | "loose";
 export type AiTier = "byok" | "managed";
-export type ByokProvider = "gemini" | "anthropic" | "openai";
+export type ByokProvider =
+  | "gemini"
+  | "anthropic"
+  | "openai"
+  | "xai"
+  | "deepseek"
+  | "mistral"
+  | "openrouter"
+  | "groq"
+  | "custom";
+
+export interface ProviderModelOption {
+  id: string;
+  label: string;
+}
+
+export interface ProviderCatalogEntry {
+  id: ByokProvider;
+  label: string;
+  defaultModel: string;
+  baseUrl?: string;
+  requiresBaseUrl?: boolean;
+  supportsWebGrounding?: boolean;
+  models: ProviderModelOption[];
+}
+
+export const BYOK_PROVIDERS: ProviderCatalogEntry[] = [
+  {
+    id: "gemini",
+    label: "Google Gemini (Recommended)",
+    defaultModel: process.env.AI_DAILY_REVIEW_MODEL || "gemini-4-hydrogen",
+    supportsWebGrounding: true,
+    models: [
+      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Recommended — fast frontier)" },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon (Deep reasoning)" },
+      { id: "gemini-4-carbon", label: "Gemini 4 Carbon (Strongest frontier)" },
+      { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Fast workhorse)" },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Ultra-low-cost)" },
+    ],
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic Claude",
+    defaultModel: process.env.AI_ANTHROPIC_MODEL || "claude-sonnet-5-5",
+    models: [
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (Recommended — balanced)" },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5 (High reasoning)" },
+      { id: "claude-fable-5-2", label: "Claude Fable 5.2 (Frontier reasoning)" },
+      { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (Fast, low-cost)" },
+    ],
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    defaultModel: process.env.AI_OPENAI_MODEL || "gpt-6.2-sol",
+    baseUrl: "https://api.openai.com/v1",
+    models: [
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (Recommended — balanced reasoning)" },
+      { id: "gpt-6.3-astra", label: "GPT-6.3 Astra (Flagship deep reasoning)" },
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (Fast visual/reasoning)" },
+      { id: "gpt-6-luna", label: "GPT-6 Luna (Fast, cost-efficient)" },
+    ],
+  },
+  {
+    id: "xai",
+    label: "xAI (Grok)",
+    defaultModel: "grok-4.7",
+    baseUrl: "https://api.x.ai/v1",
+    models: [
+      { id: "grok-4.7", label: "Grok 4.7 (Recommended — latest flagship)" },
+      { id: "grok-4.6", label: "Grok 4.6" },
+      { id: "grok-4.3", label: "Grok 4.3 (1M context)" },
+    ],
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    defaultModel: "deepseek-flash",
+    baseUrl: "https://api.deepseek.com/v1",
+    models: [
+      { id: "deepseek-flash", label: "DeepSeek V4.1 Flash (Recommended — 1M context)" },
+      { id: "deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash (1214 checkpoint)" },
+      { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+    ],
+  },
+  {
+    id: "mistral",
+    label: "Mistral AI",
+    defaultModel: "mistral-large-latest",
+    baseUrl: "https://api.mistral.ai/v1",
+    models: [
+      { id: "mistral-large-latest", label: "Mistral Large 4 (Recommended — 1M context)" },
+      { id: "mistral-small-latest", label: "Mistral Small 4 (Cost-efficient)" },
+    ],
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter (Any Model, One Key)",
+    defaultModel: "google/gemini-4-hydrogen",
+    baseUrl: "https://openrouter.ai/api/v1",
+    models: [
+      { id: "google/gemini-4-hydrogen", label: "Google Gemini 4 Hydrogen" },
+      { id: "anthropic/claude-sonnet-5-5", label: "Anthropic Claude Sonnet 5.5" },
+      { id: "openai/gpt-6.2-sol", label: "OpenAI GPT-6.2 Sol" },
+      { id: "x-ai/grok-4.7", label: "xAI Grok 4.7" },
+      { id: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash" },
+      { id: "mistralai/mistral-large-latest", label: "Mistral Large 4" },
+      { id: "meta-llama/llama-3.3-70b-instruct", label: "Meta Llama 3.3 70B Instruct" },
+    ],
+  },
+  {
+    id: "groq",
+    label: "Groq (Ultra-Fast Inference)",
+    defaultModel: "llama-3.3-70b-versatile",
+    baseUrl: "https://api.groq.com/openai/v1",
+    models: [
+      { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B Versatile (Recommended)" },
+      { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant" },
+    ],
+  },
+  {
+    id: "custom",
+    label: "Custom OpenAI-Compatible (Ollama / Together / Fireworks / vLLM)",
+    defaultModel: "",
+    requiresBaseUrl: true,
+    models: [],
+  },
+];
+
+export const VALID_BYOK_PROVIDERS = new Set<string>(BYOK_PROVIDERS.map((p) => p.id));
+
+export function getProviderEntry(id: string): ProviderCatalogEntry {
+  return BYOK_PROVIDERS.find((p) => p.id === id) || BYOK_PROVIDERS[0];
+}
 export type ReportStatus =
   | "clean"
   | "review_recommended"
@@ -68,6 +201,7 @@ export interface AiUserSettings {
   ai_tier: AiTier;
   byok_provider: ByokProvider;
   byok_model: string | null;
+  byok_base_url: string | null;
   byok_api_key: string | null; // decrypted in-memory only
   managed_fallback_enabled: boolean;
   enable_web_grounding: boolean;
@@ -149,9 +283,9 @@ export const DEFAULT_GEMINI_MODEL =
 export const FALLBACK_GEMINI_MODEL =
   process.env.AI_DAILY_REVIEW_FALLBACK_MODEL || "gemini-3.8-flash";
 export const DEFAULT_ANTHROPIC_MODEL =
-  process.env.AI_ANTHROPIC_MODEL || "claude-sonnet-4-5";
+  process.env.AI_ANTHROPIC_MODEL || "claude-sonnet-5-5";
 export const DEFAULT_OPENAI_MODEL =
-  process.env.AI_OPENAI_MODEL || "gpt-4o";
+  process.env.AI_OPENAI_MODEL || "gpt-6.2-sol";
 
 // ── Strictness Rubrics ───────────────────────────────────────────────────────
 
@@ -224,6 +358,7 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
       ai_tier: "byok",
       byok_provider: "gemini",
       byok_model: null,
+      byok_base_url: null,
       byok_api_key: null,
       managed_fallback_enabled: false,
       enable_web_grounding: true,
@@ -243,10 +378,11 @@ export async function getAiUserSettings(userId: number): Promise<AiUserSettings>
       ? level
       : "moderate") as StrictnessLevel,
     ai_tier: (tier === "managed" ? "managed" : "byok") as AiTier,
-    byok_provider: (["gemini", "anthropic", "openai"].includes(provider)
+    byok_provider: (VALID_BYOK_PROVIDERS.has(provider)
       ? provider
       : "gemini") as ByokProvider,
     byok_model: row.byok_model ? String(row.byok_model) : null,
+    byok_base_url: row.byok_base_url ? String(row.byok_base_url) : null,
     byok_api_key: rawKey || null,
     managed_fallback_enabled: Number(row.managed_fallback_enabled || 0) === 1,
     enable_web_grounding: Number(row.enable_web_grounding ?? 1) === 1,
@@ -605,31 +741,44 @@ export async function callReasoningModel(
     );
   }
 
-  // Free / BYOK tier → try user's key first
-  if (settings.byok_api_key) {
+  // Free / BYOK tier → try user's key first (custom endpoints may allow blank key, e.g. Ollama)
+  const canTryByok =
+    Boolean(settings.byok_api_key) ||
+    (settings.byok_provider === "custom" && Boolean(settings.byok_base_url));
+
+  if (canTryByok) {
+    const entry = getProviderEntry(settings.byok_provider);
+    const model = settings.byok_model || entry.defaultModel;
     let res: AiCallResult;
-    if (settings.byok_provider === "anthropic") {
-      res = await callAnthropic(
-        settings.byok_api_key,
-        settings.byok_model || DEFAULT_ANTHROPIC_MODEL,
-        systemPrompt,
-        userContent
-      );
-    } else if (settings.byok_provider === "openai") {
-      res = await callOpenAI(
-        settings.byok_api_key,
-        settings.byok_model || DEFAULT_OPENAI_MODEL,
-        systemPrompt,
-        userContent
-      );
-    } else {
+
+    if (settings.byok_provider === "gemini") {
       res = await callGeminiWithFallback(
-        settings.byok_api_key,
-        settings.byok_model || DEFAULT_GEMINI_MODEL,
+        settings.byok_api_key || "",
+        model || DEFAULT_GEMINI_MODEL,
         systemPrompt,
         userContent,
         settings.enable_web_grounding,
         "byok"
+      );
+    } else if (settings.byok_provider === "anthropic") {
+      res = await callAnthropic(
+        settings.byok_api_key || "",
+        model || DEFAULT_ANTHROPIC_MODEL,
+        systemPrompt,
+        userContent
+      );
+    } else {
+      const baseUrl =
+        settings.byok_provider === "custom"
+          ? (settings.byok_base_url || "").trim()
+          : entry.baseUrl || "https://api.openai.com/v1";
+      res = await callOpenAICompatible(
+        settings.byok_provider,
+        baseUrl,
+        settings.byok_api_key || "",
+        model,
+        systemPrompt,
+        userContent
       );
     }
 
@@ -864,37 +1013,74 @@ async function callAnthropic(
   }
 }
 
-async function callOpenAI(
+async function callOpenAICompatible(
+  provider: ByokProvider,
+  baseUrl: string,
   apiKey: string,
   model: string,
   systemPrompt: string,
   userContent: string
 ): Promise<AiCallResult> {
+  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+    return {
+      text: "",
+      model,
+      provider,
+      tier_used: "byok",
+      error: "A valid Base URL (http:// or https://) is required for this provider.",
+    };
+  }
+  if (!model) {
+    return {
+      text: "",
+      model: "",
+      provider,
+      tier_used: "byok",
+      error: "Please specify a model ID for this provider.",
+    };
+  }
+
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (apiKey) {
+    headers["Authorization"] = `Bearer ${apiKey}`;
+  }
+  if (provider === "openrouter") {
+    headers["HTTP-Referer"] =
+      process.env.NEXT_PUBLIC_APP_URL || "https://temperance-app.vercel.app";
+    headers["X-Title"] = "Temperance Daily Review";
+  }
+
+  const bodyObj: Record<string, any> = {
+    model,
+    temperature: 0.2,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+  };
+
+  // JSON mode is widely supported by OpenAI, xAI, DeepSeek, Mistral, and Groq
+  if (["openai", "xai", "deepseek", "mistral", "groq"].includes(provider)) {
+    bodyObj.response_format = { type: "json_object" };
+  }
+
   try {
-    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
+    const resp = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userContent },
-        ],
-      }),
+      headers,
+      body: JSON.stringify(bodyObj),
     });
     if (!resp.ok) {
       const errText = await resp.text().catch(() => "");
       return {
         text: "",
         model,
-        provider: "openai",
+        provider,
         tier_used: "byok",
-        error: `HTTP ${resp.status}: ${errText.slice(0, 200)}`,
+        error: `HTTP ${resp.status}: ${errText.slice(0, 220)}`,
       };
     }
     const data = await resp.json();
@@ -902,22 +1088,22 @@ async function callOpenAI(
     return {
       text,
       model,
-      provider: "openai",
+      provider,
       tier_used: "byok",
       token_usage: {
         input: data?.usage?.prompt_tokens,
         output: data?.usage?.completion_tokens,
         total: data?.usage?.total_tokens,
       },
-      error: text ? undefined : "Empty response from OpenAI",
+      error: text ? undefined : `Empty response from ${provider}`,
     };
   } catch (err: any) {
     return {
       text: "",
       model,
-      provider: "openai",
+      provider,
       tier_used: "byok",
-      error: err?.message || "OpenAI request failed",
+      error: err?.message || `${provider} request failed`,
     };
   }
 }

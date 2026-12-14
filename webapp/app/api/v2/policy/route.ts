@@ -6,9 +6,8 @@ import { encrypt } from "@/lib/crypto";
 import {
   getAiUserSettings,
   STRICTNESS_DESCRIPTIONS,
-  DEFAULT_GEMINI_MODEL,
-  DEFAULT_ANTHROPIC_MODEL,
-  DEFAULT_OPENAI_MODEL,
+  BYOK_PROVIDERS,
+  VALID_BYOK_PROVIDERS,
 } from "@/lib/ai-review";
 import { dispatchImmediatePartnerAlert } from "@/lib/notify";
 
@@ -55,6 +54,7 @@ export async function GET(req: NextRequest) {
         ai_tier: s.ai_tier,
         byok_provider: s.byok_provider,
         byok_model: s.byok_model || "",
+        byok_base_url: s.byok_base_url || "",
         has_byok_api_key: Boolean(s.byok_api_key),
         managed_fallback_enabled: s.managed_fallback_enabled,
         enable_web_grounding: s.enable_web_grounding,
@@ -62,11 +62,7 @@ export async function GET(req: NextRequest) {
         timezone: s.timezone,
         server_managed_available: Boolean(process.env.AI_PROVIDER_KEY),
       },
-      defaults: {
-        gemini: DEFAULT_GEMINI_MODEL,
-        anthropic: DEFAULT_ANTHROPIC_MODEL,
-        openai: DEFAULT_OPENAI_MODEL,
-      },
+      providers: BYOK_PROVIDERS,
       rubrics: STRICTNESS_DESCRIPTIONS,
     });
   } catch (err: any) {
@@ -97,13 +93,24 @@ export async function PUT(req: NextRequest) {
     const aiTier = ["byok", "managed"].includes(body?.ai_tier)
       ? body.ai_tier
       : existing.ai_tier;
-    const byokProvider = ["gemini", "anthropic", "openai"].includes(body?.byok_provider)
+    const byokProvider = VALID_BYOK_PROVIDERS.has(String(body?.byok_provider || ""))
       ? body.byok_provider
       : existing.byok_provider;
     const byokModel =
       typeof body?.byok_model === "string"
-        ? body.byok_model.trim().slice(0, 100) || null
+        ? body.byok_model.trim().slice(0, 120) || null
         : existing.byok_model;
+    let byokBaseUrl = existing.byok_base_url;
+    if (typeof body?.byok_base_url === "string") {
+      const trimmedUrl = body.byok_base_url.trim().slice(0, 300);
+      if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
+        return NextResponse.json(
+          { error: "Custom Base URL must start with http:// or https://" },
+          { status: 400 }
+        );
+      }
+      byokBaseUrl = trimmedUrl || null;
+    }
 
     // Only overwrite stored API key if caller explicitly sends a new one (or clears it)
     let encryptedKey: string | null = existing.byok_api_key
@@ -147,14 +154,15 @@ export async function PUT(req: NextRequest) {
 
     await execute(
       `INSERT INTO ai_user_settings (
-         user_id, strictness_level, ai_tier, byok_provider, byok_model, byok_api_key,
+         user_id, strictness_level, ai_tier, byok_provider, byok_model, byok_base_url, byok_api_key,
          managed_fallback_enabled, enable_web_grounding, report_hour, timezone, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          strictness_level=excluded.strictness_level,
          ai_tier=excluded.ai_tier,
          byok_provider=excluded.byok_provider,
          byok_model=excluded.byok_model,
+         byok_base_url=excluded.byok_base_url,
          byok_api_key=excluded.byok_api_key,
          managed_fallback_enabled=excluded.managed_fallback_enabled,
          enable_web_grounding=excluded.enable_web_grounding,
@@ -167,6 +175,7 @@ export async function PUT(req: NextRequest) {
         aiTier,
         byokProvider,
         byokModel,
+        byokBaseUrl,
         encryptedKey,
         managedFallback,
         enableGrounding,
