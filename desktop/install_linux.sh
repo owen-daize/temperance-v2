@@ -29,6 +29,12 @@ fi
 
 mkdir -p "$INSTALL_DIR/desktop/assets" "$DATA_DIR"
 cp -r "$SCRIPT_DIR/"*.py "$SCRIPT_DIR/requirements.txt" "$INSTALL_DIR/desktop/"
+if [[ -d "$REPO_ROOT/extension-chromium" ]]; then
+  cp -r "$REPO_ROOT/extension-chromium" "$INSTALL_DIR/"
+fi
+if [[ -d "$REPO_ROOT/extension-firefox" ]]; then
+  cp -r "$REPO_ROOT/extension-firefox" "$INSTALL_DIR/"
+fi
 if [[ -d "$SCRIPT_DIR/assets" ]]; then
   cp -r "$SCRIPT_DIR/assets/"* "$INSTALL_DIR/desktop/assets/"
   mkdir -p /usr/share/icons/hicolor/256x256/apps /usr/share/icons/hicolor/scalable/apps

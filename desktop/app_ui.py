@@ -1,22 +1,23 @@
 """
-Temperance v2 — Sleek, Lightweight Cross-Platform Desktop UI (Linux & Windows).
+Temperance v2 — Sleek, Rounded, Lightweight Cross-Platform Desktop UI (Linux & Windows).
 
-Zero heavyweight GUI frameworks (pure Python tkinter + Pillow), styled to match
-the Temperance midnight-navy & gold design language with the unified Equilibrium
-Horizon app icon.
+Uses pure Python tkinter + Pillow 2x supersampled rounded-rectangle rendering so
+every card, button, badge, and tab switcher has crisp antialiased rounded corners
+matching the Temperance website aesthetic — with zero heavyweight GUI frameworks.
 
 Capabilities:
-  - Native app icon & modern dark card interface
+  - Sleek minimal "T" native app icon & dark midnight-navy + warm-gold rounded cards
+  - 1-Click Browser Extension setup (auto-detects Chrome, Brave, Edge, Chromium, Firefox)
   - Sign in & link this device (`/api/auth/device-link`)
   - Live logging status, queued events, last sync & manual Sync Now
   - Run First-Time Device Readiness & Circumvention Audit (`/api/v2/audit`)
   - Manage App / Program Exemptions (`/api/v2/exemptions`, always notifies partner)
-  - Voluntarily End Logging (immediate partner alert) or Resume Logging
-  - Open the Temperance web dashboard
+  - Prominent, always-visible Voluntary End / Resume Logging control bar
 """
 
 from __future__ import annotations
 
+import io
 import os
 import platform
 import subprocess
@@ -25,41 +26,51 @@ import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 from typing import Any, Callable
 import webbrowser
 
 import requests
+from PIL import Image, ImageDraw
 
-from desktop import CLIENT_VERSION, audit_scanner, logger_daemon, store
+from desktop import (
+    CLIENT_VERSION,
+    audit_scanner,
+    extension_installer,
+    logger_daemon,
+    store,
+)
 
 DEFAULT_WEB_URL = "https://temperance-app.vercel.app"
 IS_WINDOWS = sys.platform == "win32"
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
-# Design tokens — aligned with Temperance Webapp & Brand Icon
-C_BG = "#0b101d"
-C_CARD = "#131b2e"
-C_CARD_ALT = "#182238"
-C_INPUT = "#0f172a"
-C_BORDER = "#24314f"
-C_BORDER_SUBTLE = "#1c2740"
-C_GOLD = "#d8b85c"
-C_GOLD_HOVER = "#e6ca75"
-C_GOLD_DIM = "#2c281c"
-C_TEXT = "#f1f5f9"
-C_TEXT_MUTED = "#94a3b8"
-C_TEXT_DIM = "#64748b"
-C_GREEN = "#10b981"
-C_GREEN_BG = "#0d2922"
+# Website-matched midnight-navy & warm-gold palette
+C_BG = "#0b1020"
+C_HEADER = "#11182c"
+C_CARD = "#141d34"
+C_CARD_ALT = "#1a2542"
+C_INPUT = "#0e1528"
+C_BORDER = "#263456"
+C_BORDER_SUBTLE = "#1e2a47"
+C_GOLD = "#d4b254"
+C_GOLD_HOVER = "#e4c66f"
+C_GOLD_DIM = "#2a261b"
+C_TEXT = "#f3f4f6"
+C_TEXT_MUTED = "#9ba8c0"
+C_TEXT_DIM = "#687792"
+C_GREEN = "#22c55e"
+C_GREEN_BG = "#0d2a20"
+C_GREEN_BORDER = "#165c40"
 C_RED = "#f87171"
-C_RED_BG = "#2f151b"
-C_RED_BTN = "#991b1b"
-C_RED_BTN_HOVER = "#b91c1c"
+C_RED_BG = "#2e141c"
+C_RED_BTN = "#b91c1c"
+C_RED_BTN_HOVER = "#dc2626"
 C_AMBER = "#fbbf24"
-C_AMBER_BG = "#2b2212"
-C_BTN_SEC = "#1d2842"
-C_BTN_SEC_HOVER = "#273558"
+C_AMBER_BG = "#2a2112"
+C_AMBER_BORDER = "#5a421a"
+C_BTN_SEC = "#1d2946"
+C_BTN_SEC_HOVER = "#28385e"
 
 FONT_FAMILY = "Segoe UI" if IS_WINDOWS else "DejaVu Sans"
 FONT_MONO = "Consolas" if IS_WINDOWS else "DejaVu Sans Mono"
@@ -74,8 +85,303 @@ _SYSTEM_PROC_NOISE = {
 }
 
 
+def _hex_to_rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
+    h = hex_color.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), alpha)
+
+
+def _pil_to_tk(img: Image.Image) -> tk.PhotoImage:
+    """Convert a Pillow Image to tk.PhotoImage without requiring PIL.ImageTk."""
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return tk.PhotoImage(data=buf.getvalue())
+
+
+def _make_rounded_image(
+    width: int,
+    height: int,
+    radius: int,
+    fill: str,
+    border: str | None,
+    bg: str,
+) -> tk.PhotoImage:
+    """Render a 2x supersampled antialiased rounded rectangle PhotoImage."""
+    w = max(8, width)
+    h = max(8, height)
+    scale = 2
+    sw, sh, sr = w * scale, h * scale, min(radius * scale, (min(w, h) * scale) // 2)
+    img = Image.new("RGBA", (sw, sh), _hex_to_rgba(bg))
+    draw = ImageDraw.Draw(img)
+    pad = scale
+    draw.rounded_rectangle(
+        [pad, pad, sw - pad - 1, sh - pad - 1],
+        radius=sr,
+        fill=_hex_to_rgba(fill),
+        outline=_hex_to_rgba(border) if border else None,
+        width=scale if border else 0,
+    )
+    out = img.resize((w, h), Image.Resampling.LANCZOS)
+    return _pil_to_tk(out)
+
+
+class RoundedCard(tk.Canvas):
+    """Website-style smooth rounded container card with antialiased border."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        fill: str = C_CARD,
+        border: str = C_BORDER,
+        parent_bg: str = C_BG,
+        radius: int = 14,
+        padx: int = 16,
+        pady: int = 14,
+    ) -> None:
+        super().__init__(
+            parent,
+            bg=parent_bg,
+            highlightthickness=0,
+            bd=0,
+        )
+        self._fill = fill
+        self._border = border
+        self._parent_bg = parent_bg
+        self._radius = radius
+        self._padx = padx
+        self._pady = pady
+        self._bg_img: tk.PhotoImage | None = None
+        self._bg_item: int | None = None
+        self._last_size = (0, 0)
+
+        self.inner = tk.Frame(self, bg=fill)
+        self._win_item = self.create_window(padx, pady, window=self.inner, anchor="nw")
+
+        self.inner.bind("<Configure>", self._sync_from_inner)
+        self.bind("<Configure>", self._on_canvas_configure)
+
+    def _sync_from_inner(self, _e: tk.Event) -> None:
+        req_h = self.inner.winfo_reqheight() + self._pady * 2
+        if abs(self.winfo_reqheight() - req_h) > 1:
+            self.configure(height=req_h)
+        w = self.winfo_width()
+        if w > 10:
+            self._redraw(w, req_h)
+
+    def _on_canvas_configure(self, e: tk.Event) -> None:
+        w = max(20, e.width)
+        inner_w = max(10, w - self._padx * 2)
+        self.itemconfigure(self._win_item, width=inner_w)
+        req_h = max(e.height, self.inner.winfo_reqheight() + self._pady * 2)
+        if abs(self.winfo_reqheight() - req_h) > 1:
+            self.configure(height=req_h)
+        self._redraw(w, req_h)
+
+    def _redraw(self, w: int, h: int) -> None:
+        if (w, h) == self._last_size or w < 10 or h < 10:
+            return
+        self._last_size = (w, h)
+        self._bg_img = _make_rounded_image(w, h, self._radius, self._fill, self._border, self._parent_bg)
+        if self._bg_item is None:
+            self._bg_item = self.create_image(0, 0, image=self._bg_img, anchor="nw")
+            self.tag_lower(self._bg_item)
+        else:
+            self.itemconfigure(self._bg_item, image=self._bg_img)
+
+
+class RoundedButton(tk.Canvas):
+    """Crisp 2x antialiased rounded button with smooth hover and disabled states."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        text: str,
+        command: Callable[[], None],
+        *,
+        bg: str = C_BTN_SEC,
+        hover_bg: str = C_BTN_SEC_HOVER,
+        fg: str = C_TEXT,
+        border: str | None = None,
+        parent_bg: str = C_CARD,
+        radius: int = 9,
+        height: int = 36,
+        width: int | None = None,
+        padx: int = 16,
+        font: tuple[Any, ...] = (FONT_FAMILY, 9, "bold"),
+    ) -> None:
+        self._text = text
+        self._command = command
+        self._bg = bg
+        self._hover_bg = hover_bg
+        self._fg = fg
+        self._border = border
+        self._parent_bg = parent_bg
+        self._radius = radius
+        self._height = height
+        self._font = font
+        self._disabled = False
+        self._hovered = False
+        self._img: tk.PhotoImage | None = None
+
+        # Measure exact rendered pixel width using Tk's font metrics so text is never tight
+        measured = tkfont.Font(font=font).measure(text)
+        if width is None:
+            est = max(84, measured + padx * 2 + 8)
+        else:
+            est = max(width, measured + 30)
+
+        super().__init__(
+            parent,
+            width=est,
+            height=height,
+            bg=parent_bg,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self._fixed_width = width
+        self._img_item = self.create_image(0, 0, anchor="nw")
+        self._txt_item = self.create_text(
+            est // 2, height // 2, text=text, fill=fg, font=font
+        )
+
+        self.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._on_click)
+        self._draw()
+
+    def _draw(self) -> None:
+        w = max(self.winfo_width(), int(self.cget("width")))
+        h = self._height
+        fill = C_CARD_ALT if self._disabled else (self._hover_bg if self._hovered else self._bg)
+        fg = C_TEXT_DIM if self._disabled else self._fg
+        self._img = _make_rounded_image(w, h, self._radius, fill, self._border, self._parent_bg)
+        self.itemconfigure(self._img_item, image=self._img)
+        self.coords(self._txt_item, w // 2, h // 2)
+        self.itemconfigure(self._txt_item, text=self._text, fill=fg)
+
+    def _on_enter(self, _e: tk.Event) -> None:
+        if not self._disabled:
+            self._hovered = True
+            self._draw()
+
+    def _on_leave(self, _e: tk.Event) -> None:
+        self._hovered = False
+        self._draw()
+
+    def _on_click(self, _e: tk.Event) -> None:
+        if not self._disabled and self._command:
+            self._command()
+
+    def set_disabled(self, disabled: bool) -> None:
+        self._disabled = disabled
+        self.configure(cursor="" if disabled else "hand2")
+        self._draw()
+
+    def set_style(
+        self,
+        *,
+        text: str | None = None,
+        bg: str | None = None,
+        hover_bg: str | None = None,
+        fg: str | None = None,
+        border: str | None = None,
+    ) -> None:
+        if text is not None:
+            self._text = text
+            measured = tkfont.Font(font=self._font).measure(text)
+            new_w = max(self._fixed_width or 84, measured + 34)
+            self.configure(width=new_w)
+        if bg is not None:
+            self._bg = bg
+        if hover_bg is not None:
+            self._hover_bg = hover_bg
+        if fg is not None:
+            self._fg = fg
+        if border is not None:
+            self._border = border
+        self._draw()
+
+
+class RoundedPill(tk.Canvas):
+    """Smooth rounded status pill badge."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        text: str,
+        *,
+        bg: str = C_GREEN_BG,
+        fg: str = C_GREEN,
+        border: str | None = C_GREEN_BORDER,
+        parent_bg: str = C_HEADER,
+        height: int = 28,
+        font: tuple[Any, ...] = (FONT_FAMILY, 8, "bold"),
+    ) -> None:
+        self._text = text
+        self._bg = bg
+        self._fg = fg
+        self._border = border
+        self._parent_bg = parent_bg
+        self._height = height
+        self._font = font
+        self._img: tk.PhotoImage | None = None
+
+        w = max(56, tkfont.Font(font=font).measure(text) + 26)
+        super().__init__(
+            parent,
+            width=w,
+            height=height,
+            bg=parent_bg,
+            highlightthickness=0,
+            bd=0,
+        )
+        self._img_item = self.create_image(0, 0, anchor="nw")
+        self._txt_item = self.create_text(w // 2, height // 2, text=text, fill=fg, font=font)
+        self._draw()
+
+    def _draw(self) -> None:
+        w = max(56, tkfont.Font(font=self._font).measure(self._text) + 26)
+        h = self._height
+        self.configure(width=w, height=h)
+        self._img = _make_rounded_image(w, h, h // 2, self._bg, self._border, self._parent_bg)
+        self.itemconfigure(self._img_item, image=self._img)
+        self.coords(self._txt_item, w // 2, h // 2)
+        self.itemconfigure(self._txt_item, text=self._text, fill=self._fg)
+
+    def update_pill(self, text: str, bg: str, fg: str, border: str | None = None) -> None:
+        self._text = text
+        self._bg = bg
+        self._fg = fg
+        self._border = border
+        self._draw()
+
+
+class DarkModal(tk.Toplevel):
+    """Consistent dark-themed modal dialog."""
+
+    def __init__(self, parent: tk.Tk, title: str, width: int = 440) -> None:
+        super().__init__(parent)
+        self.title(title)
+        self.configure(bg=C_BG)
+        self.resizable(False, False)
+        self.transient(parent)
+        self.grab_set()
+
+        self.body = tk.Frame(self, bg=C_BG, padx=24, pady=22)
+        self.body.pack(fill="both", expand=True)
+        self.after(15, lambda: self._center(parent, width))
+
+    def _center(self, parent: tk.Tk, width: int) -> None:
+        self.update_idletasks()
+        h = max(self.winfo_reqheight(), 200)
+        px = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+        py = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
+        self.geometry(f"{width}x{h}+{max(40, px)}+{max(40, py)}")
+
+
 def _list_running_user_apps() -> list[str]:
-    """Return a clean, deduplicated sorted list of running user-facing app/process names."""
     found: set[str] = set()
     try:
         if IS_WINDOWS:
@@ -92,7 +398,6 @@ def _list_running_user_apps() -> list[str]:
                 if name and name.lower() not in _SYSTEM_PROC_NOISE:
                     found.add(name)
         else:
-            # Prefer visible X11 window processes via wmctrl/xprop or fall back to user ps
             uid = str(os.getuid())
             out = subprocess.run(
                 ["ps", "-u", uid, "-o", "comm=", "--no-headers"],
@@ -111,117 +416,18 @@ def _list_running_user_apps() -> list[str]:
     return sorted(found, key=lambda s: s.lower())
 
 
-class PillButton(tk.Label):
-    """Sleek flat modern button with smooth hover transitions."""
-
-    def __init__(
-        self,
-        parent: tk.Misc,
-        text: str,
-        command: Callable[[], None],
-        *,
-        bg: str = C_BTN_SEC,
-        hover_bg: str = C_BTN_SEC_HOVER,
-        fg: str = C_TEXT,
-        font: tuple[Any, ...] = (FONT_FAMILY, 9, "bold"),
-        padx: int = 14,
-        pady: int = 8,
-        border_color: str | None = None,
-    ) -> None:
-        self._bg = bg
-        self._hover_bg = hover_bg
-        self._fg = fg
-        self._command = command
-        self._disabled = False
-
-        super().__init__(
-            parent,
-            text=text,
-            bg=bg,
-            fg=fg,
-            font=font,
-            padx=padx,
-            pady=pady,
-            cursor="hand2",
-            highlightthickness=1 if border_color else 0,
-            highlightbackground=border_color or bg,
-            highlightcolor=border_color or bg,
-        )
-        self.bind("<Enter>", self._on_enter)
-        self.bind("<Leave>", self._on_leave)
-        self.bind("<Button-1>", self._on_click)
-
-    def _on_enter(self, _e: tk.Event) -> None:
-        if not self._disabled:
-            self.configure(bg=self._hover_bg)
-
-    def _on_leave(self, _e: tk.Event) -> None:
-        if not self._disabled:
-            self.configure(bg=self._bg)
-
-    def _on_click(self, _e: tk.Event) -> None:
-        if not self._disabled and self._command:
-            self._command()
-
-    def set_disabled(self, disabled: bool) -> None:
-        self._disabled = disabled
-        self.configure(
-            cursor="" if disabled else "hand2",
-            fg=C_TEXT_DIM if disabled else self._fg,
-            bg=C_CARD_ALT if disabled else self._bg,
-        )
-
-    def set_style(self, *, text: str | None = None, bg: str | None = None, hover_bg: str | None = None, fg: str | None = None) -> None:
-        if text is not None:
-            self.configure(text=text)
-        if bg is not None:
-            self._bg = bg
-            if not self._disabled:
-                self.configure(bg=bg)
-        if hover_bg is not None:
-            self._hover_bg = hover_bg
-        if fg is not None:
-            self._fg = fg
-            if not self._disabled:
-                self.configure(fg=fg)
-
-
-class DarkModal(tk.Toplevel):
-    """Consistent dark-themed modal dialog."""
-
-    def __init__(self, parent: tk.Tk, title: str, width: int = 420) -> None:
-        super().__init__(parent)
-        self.title(title)
-        self.configure(bg=C_BG)
-        self.resizable(False, False)
-        self.transient(parent)
-        self.grab_set()
-
-        self.body = tk.Frame(self, bg=C_BG, padx=22, pady=20)
-        self.body.pack(fill="both", expand=True)
-
-        # Center over parent after layout
-        self.after(10, lambda: self._center(parent, width))
-
-    def _center(self, parent: tk.Tk, width: int) -> None:
-        self.update_idletasks()
-        h = max(self.winfo_reqheight(), 180)
-        px = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
-        py = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
-        self.geometry(f"{width}x{h}+{max(40, px)}+{max(40, py)}")
-
-
 class TemperanceV2App:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Temperance")
         self.root.configure(bg=C_BG)
-        self.root.geometry("580x640")
-        self.root.minsize(540, 580)
+        self.root.geometry("660x760")
+        self.root.minsize(620, 720)
 
         self._icon_refs: list[Any] = []
         self._active_tab = "overview"
         self._exemptions: list[dict[str, Any]] = []
+        self._browsers = extension_installer.detect_installed_browsers()
 
         self._apply_window_icon()
         self._configure_ttk_theme()
@@ -231,7 +437,6 @@ class TemperanceV2App:
         self._build_ui()
         self._refresh_status()
 
-        # Background refresh of remote exemptions if already linked
         if store.get_setting("web_api_key", ""):
             threading.Thread(target=self._bg_sync_exemptions, daemon=True).start()
 
@@ -248,29 +453,19 @@ class TemperanceV2App:
         except Exception:
             pass
 
-    def _load_logo_photo(self, size: int = 36) -> Any | None:
+    def _load_logo_photo(self, size: int = 38) -> Any | None:
         png_path = ASSETS_DIR / "temperance-128.png"
         if not png_path.exists():
             return None
         try:
-            from PIL import Image, ImageTk  # type: ignore
-
             img = Image.open(png_path).convert("RGBA").resize(
                 (size, size), Image.Resampling.LANCZOS
             )
-            photo = ImageTk.PhotoImage(img)
+            photo = _pil_to_tk(img)
             self._icon_refs.append(photo)
             return photo
         except Exception:
-            try:
-                p64 = ASSETS_DIR / "temperance-64.png"
-                if p64.exists():
-                    photo = tk.PhotoImage(file=str(p64)).subsample(2, 2)
-                    self._icon_refs.append(photo)
-                    return photo
-            except Exception:
-                return None
-        return None
+            return None
 
     def _configure_ttk_theme(self) -> None:
         style = ttk.Style(self.root)
@@ -307,112 +502,152 @@ class TemperanceV2App:
     # ── Main Layout ──────────────────────────────────────────────────────────
 
     def _build_ui(self) -> None:
-        # Top Header Bar
-        header = tk.Frame(self.root, bg=C_CARD, padx=20, pady=14)
-        header.pack(fill="x")
-        tk.Frame(self.root, bg=C_BORDER, height=1).pack(fill="x")
+        # 1. Website-style Top Header Bar
+        header = tk.Frame(self.root, bg=C_HEADER, padx=22, pady=15)
+        header.pack(side="top", fill="x")
+        tk.Frame(self.root, bg=C_BORDER, height=1).pack(side="top", fill="x")
 
-        brand_left = tk.Frame(header, bg=C_CARD)
-        brand_left.pack(side="left", fill="y")
+        brand_left = tk.Frame(header, bg=C_HEADER)
+        brand_left.pack(side="left")
 
-        logo = self._load_logo_photo(36)
+        logo = self._load_logo_photo(38)
         if logo is not None:
-            tk.Label(brand_left, image=logo, bg=C_CARD).pack(side="left", padx=(0, 12))
+            tk.Label(brand_left, image=logo, bg=C_HEADER).pack(side="left", padx=(0, 12))
 
-        title_col = tk.Frame(brand_left, bg=C_CARD)
+        title_col = tk.Frame(brand_left, bg=C_HEADER)
         title_col.pack(side="left")
 
-        title_line = tk.Frame(title_col, bg=C_CARD)
-        title_line.pack(anchor="w")
+        title_row = tk.Frame(title_col, bg=C_HEADER)
+        title_row.pack(anchor="w")
         tk.Label(
-            title_line,
+            title_row,
             text="Temperance",
-            bg=C_CARD,
+            bg=C_HEADER,
             fg=C_TEXT,
-            font=(FONT_FAMILY, 13, "bold"),
+            font=(FONT_FAMILY, 14, "bold"),
         ).pack(side="left")
-        tk.Label(
-            title_line,
-            text=f"v{CLIENT_VERSION}",
+        RoundedPill(
+            title_row,
+            f"v{CLIENT_VERSION}",
             bg=C_GOLD_DIM,
             fg=C_GOLD,
-            font=(FONT_FAMILY, 8, "bold"),
-            padx=6,
-            pady=1,
+            border="#4b3f22",
+            parent_bg=C_HEADER,
+            height=20,
+            font=(FONT_FAMILY, 7, "bold"),
         ).pack(side="left", padx=(8, 0))
 
         tk.Label(
             title_col,
-            text="Daily Accountability Logger",
-            bg=C_CARD,
+            text="Daily AI Accountability Logger",
+            bg=C_HEADER,
             fg=C_TEXT_MUTED,
             font=(FONT_FAMILY, 8),
         ).pack(anchor="w")
 
-        # Live Status Pill (top right)
-        self.status_pill = tk.Label(
+        self.status_pill = RoundedPill(
             header,
-            text="● Active Logging",
+            "● Active Logging",
             bg=C_GREEN_BG,
             fg=C_GREEN,
-            font=(FONT_FAMILY, 9, "bold"),
-            padx=11,
-            pady=5,
+            border=C_GREEN_BORDER,
+            parent_bg=C_HEADER,
         )
         self.status_pill.pack(side="right", anchor="center")
 
-        # Segmented Navigation Tabs
-        nav_wrap = tk.Frame(self.root, bg=C_BG, padx=20, pady=12)
-        nav_wrap.pack(fill="x")
+        # 2. Pinned Bottom Accountability Control Bar (ALWAYS VISIBLE & NEVER SQUISHED!)
+        footer_border = tk.Frame(self.root, bg=C_BORDER, height=1)
+        footer_border.pack(side="bottom", fill="x")
+        footer = tk.Frame(self.root, bg=C_HEADER, padx=22, pady=14)
+        footer.pack(side="bottom", fill="x")
 
-        tab_bar = tk.Frame(
-            nav_wrap,
+        # Pack button RIGHT first so it ALWAYS gets its full width before text takes remainder
+        self.stop_btn = RoundedButton(
+            footer,
+            "End Logging",
+            self._toggle_logging,
+            bg=C_RED_BTN,
+            hover_bg=C_RED_BTN_HOVER,
+            fg="#ffffff",
+            parent_bg=C_HEADER,
+            width=154,
+            height=38,
+            radius=10,
+        )
+        self.stop_btn.pack(side="right", padx=(14, 0))
+
+        ctrl_text = tk.Frame(footer, bg=C_HEADER)
+        ctrl_text.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            ctrl_text,
+            text="Voluntary Accountability Control",
+            bg=C_HEADER,
+            fg=C_TEXT,
+            font=(FONT_FAMILY, 9, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            ctrl_text,
+            text="You can pause logging anytime — your partner is alerted immediately.",
+            bg=C_HEADER,
+            fg=C_TEXT_MUTED,
+            font=(FONT_FAMILY, 8),
+            wraplength=410,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 0))
+
+        # 3. Rounded Segmented Tab Bar
+        nav_wrap = tk.Frame(self.root, bg=C_BG, padx=22, pady=14)
+        nav_wrap.pack(side="top", fill="x")
+
+        tabs_left = tk.Frame(nav_wrap, bg=C_BG)
+        tabs_left.pack(side="left")
+
+        self.tab_overview_btn = RoundedButton(
+            tabs_left,
+            "Overview",
+            lambda: self._switch_tab("overview"),
+            bg=C_GOLD,
+            hover_bg=C_GOLD_HOVER,
+            fg=C_BG,
+            parent_bg=C_BG,
+            width=110,
+            height=34,
+            radius=10,
+        )
+        self.tab_overview_btn.pack(side="left", padx=(0, 8))
+
+        self.tab_exempt_btn = RoundedButton(
+            tabs_left,
+            "Exempt Apps (0)",
+            lambda: self._switch_tab("exemptions"),
             bg=C_CARD,
-            padx=4,
-            pady=4,
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
+            hover_bg=C_CARD_ALT,
+            fg=C_TEXT_MUTED,
+            border=C_BORDER,
+            parent_bg=C_BG,
+            width=150,
+            height=34,
+            radius=10,
         )
-        tab_bar.pack(side="left")
+        self.tab_exempt_btn.pack(side="left")
 
-        self.tab_overview_btn = tk.Label(
-            tab_bar,
-            text="Overview",
-            font=(FONT_FAMILY, 9, "bold"),
-            padx=16,
-            pady=6,
-            cursor="hand2",
-        )
-        self.tab_overview_btn.pack(side="left")
-        self.tab_overview_btn.bind("<Button-1>", lambda _e: self._switch_tab("overview"))
-
-        self.tab_exempt_btn = tk.Label(
-            tab_bar,
-            text="Exempt Apps (0)",
-            font=(FONT_FAMILY, 9, "bold"),
-            padx=16,
-            pady=6,
-            cursor="hand2",
-        )
-        self.tab_exempt_btn.pack(side="left", padx=(4, 0))
-        self.tab_exempt_btn.bind("<Button-1>", lambda _e: self._switch_tab("exemptions"))
-
-        # Quick Dashboard button on right of tab bar
-        PillButton(
+        RoundedButton(
             nav_wrap,
-            "Open Web Dashboard ↗",
+            "Web Dashboard ↗",
             self._open_dashboard,
             bg=C_CARD,
             hover_bg=C_CARD_ALT,
             fg=C_GOLD,
-            border_color=C_BORDER,
-            padx=12,
-            pady=6,
+            border=C_BORDER,
+            parent_bg=C_BG,
+            width=146,
+            height=34,
+            radius=10,
         ).pack(side="right")
 
-        # Content Container
-        self.content_area = tk.Frame(self.root, bg=C_BG, padx=20)
-        self.content_area.pack(fill="both", expand=True, pady=(0, 16))
+        # 4. Main Content Area (fills between nav and pinned bottom bar)
+        self.content_area = tk.Frame(self.root, bg=C_BG, padx=22)
+        self.content_area.pack(side="top", fill="both", expand=True, pady=(0, 12))
 
         self.overview_frame = tk.Frame(self.content_area, bg=C_BG)
         self.exempt_frame = tk.Frame(self.content_area, bg=C_BG)
@@ -426,32 +661,20 @@ class TemperanceV2App:
         if tab == "overview":
             self.exempt_frame.pack_forget()
             self.overview_frame.pack(fill="both", expand=True)
-            self.tab_overview_btn.configure(bg=C_GOLD, fg=C_BG)
-            self.tab_exempt_btn.configure(bg=C_CARD, fg=C_TEXT_MUTED)
+            self.tab_overview_btn.set_style(bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, border=C_GOLD)
+            self.tab_exempt_btn.set_style(bg=C_CARD, hover_bg=C_CARD_ALT, fg=C_TEXT_MUTED, border=C_BORDER)
         else:
             self.overview_frame.pack_forget()
             self.exempt_frame.pack(fill="both", expand=True)
-            self.tab_overview_btn.configure(bg=C_CARD, fg=C_TEXT_MUTED)
-            self.tab_exempt_btn.configure(bg=C_GOLD, fg=C_BG)
+            self.tab_overview_btn.set_style(bg=C_CARD, hover_bg=C_CARD_ALT, fg=C_TEXT_MUTED, border=C_BORDER)
+            self.tab_exempt_btn.set_style(bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, border=C_GOLD)
             self._refresh_running_apps_dropdown()
             self._render_exemptions_list()
-
-    def _card(self, parent: tk.Misc, pady: tuple[int, int] = (0, 12)) -> tk.Frame:
-        frame = tk.Frame(
-            parent,
-            bg=C_CARD,
-            padx=16,
-            pady=14,
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
-        )
-        frame.pack(fill="x", pady=pady)
-        return frame
 
     # ── Overview Tab ─────────────────────────────────────────────────────────
 
     def _build_overview_tab(self) -> None:
-        # 3-Tile KPI Row
+        # KPI Row (3 crisp rounded tiles)
         kpi_row = tk.Frame(self.overview_frame, bg=C_BG)
         kpi_row.pack(fill="x", pady=(0, 12))
         for col in range(3):
@@ -461,123 +684,174 @@ class TemperanceV2App:
         self.kpi_queue_val = self._make_kpi_tile(kpi_row, 1, "QUEUED EVENTS", "0")
         self.kpi_sync_val = self._make_kpi_tile(kpi_row, 2, "LAST SYNC", "Never")
 
-        # Device & Sync Card
-        dev_card = self._card(self.overview_frame)
-        top_row = tk.Frame(dev_card, bg=C_CARD)
-        top_row.pack(fill="x")
+        # Device & Account Link Card
+        dev_card = RoundedCard(self.overview_frame, radius=14, padx=18, pady=14)
+        dev_card.pack(fill="x", pady=(0, 12))
+        d = dev_card.inner
 
+        top_row = tk.Frame(d, bg=C_CARD)
+        top_row.pack(fill="x")
         self.device_title_lbl = tk.Label(
-            top_row,
-            text=platform.node(),
-            bg=C_CARD,
-            fg=C_TEXT,
-            font=(FONT_FAMILY, 11, "bold"),
+            top_row, text=platform.node(), bg=C_CARD, fg=C_TEXT, font=(FONT_FAMILY, 11, "bold")
         )
         self.device_title_lbl.pack(side="left")
-
-        plat_name = "Windows" if IS_WINDOWS else "Linux"
-        tk.Label(
+        RoundedPill(
             top_row,
-            text=plat_name,
+            "Windows" if IS_WINDOWS else "Linux",
             bg=C_CARD_ALT,
             fg=C_TEXT_MUTED,
+            border=C_BORDER,
+            parent_bg=C_CARD,
+            height=22,
             font=(FONT_FAMILY, 8, "bold"),
-            padx=8,
-            pady=2,
         ).pack(side="right")
 
-        self.device_sub_lbl = tk.Label(
-            dev_card,
-            text="Quietly logging browser & app activity for your single daily AI review.",
+        tk.Label(
+            d,
+            text="Quietly logs activity for your single daily AI review. Zero real-time interruptions.",
             bg=C_CARD,
             fg=C_TEXT_MUTED,
-            font=(FONT_FAMILY, 9),
-            anchor="w",
-        )
-        self.device_sub_lbl.pack(fill="x", pady=(4, 12))
+            font=(FONT_FAMILY, 8),
+        ).pack(anchor="w", pady=(3, 12))
 
-        btn_row = tk.Frame(dev_card, bg=C_CARD)
+        btn_row = tk.Frame(d, bg=C_CARD)
         btn_row.pack(fill="x")
 
-        self.link_btn = PillButton(
+        self.link_btn = RoundedButton(
             btn_row,
             "Sign In & Link Device",
             self._open_link_modal,
             bg=C_GOLD,
             hover_bg=C_GOLD_HOVER,
             fg=C_BG,
+            parent_bg=C_CARD,
+            width=175,
+            height=36,
         )
         self.link_btn.pack(side="left", padx=(0, 8))
 
-        self.sync_btn = PillButton(
+        self.sync_btn = RoundedButton(
             btn_row,
             "Sync Now",
             self._sync_now,
             bg=C_BTN_SEC,
             hover_bg=C_BTN_SEC_HOVER,
             fg=C_TEXT,
-            border_color=C_BORDER,
+            border=C_BORDER,
+            parent_bg=C_CARD,
+            width=105,
+            height=36,
         )
         self.sync_btn.pack(side="left", padx=(0, 8))
 
-        self.audit_btn = PillButton(
+        self.audit_btn = RoundedButton(
             btn_row,
             "Readiness Audit",
             self._run_audit,
             bg=C_BTN_SEC,
             hover_bg=C_BTN_SEC_HOVER,
             fg=C_TEXT,
-            border_color=C_BORDER,
+            border=C_BORDER,
+            parent_bg=C_CARD,
+            width=136,
+            height=36,
         )
         self.audit_btn.pack(side="left")
 
-        # Accountability Control Card
-        ctrl_card = self._card(self.overview_frame)
-        ctrl_row = tk.Frame(ctrl_card, bg=C_CARD)
-        ctrl_row.pack(fill="x")
+        # 1-Click Browser Extension Card
+        ext_card = RoundedCard(self.overview_frame, radius=14, padx=18, pady=14)
+        ext_card.pack(fill="x", pady=(0, 12))
+        ex = ext_card.inner
 
-        ctrl_left = tk.Frame(ctrl_row, bg=C_CARD)
-        ctrl_left.pack(side="left", fill="x", expand=True)
+        ext_hdr = tk.Frame(ex, bg=C_CARD)
+        ext_hdr.pack(fill="x")
         tk.Label(
-            ctrl_left,
-            text="Voluntary Logging Control",
+            ext_hdr,
+            text="Browser Logging Extension",
             bg=C_CARD,
             fg=C_TEXT,
             font=(FONT_FAMILY, 10, "bold"),
-        ).pack(anchor="w")
+        ).pack(side="left")
+
+        self.ext_status_lbl = tk.Label(
+            ext_hdr,
+            text="Checking…",
+            bg=C_CARD,
+            fg=C_TEXT_MUTED,
+            font=(FONT_FAMILY, 8, "bold"),
+        )
+        self.ext_status_lbl.pack(side="right")
+
         tk.Label(
-            ctrl_left,
-            text="You can stop logging anytime — your partner is alerted immediately.",
+            ex,
+            text="Add the lightweight passive extension to your browser with one click.",
             bg=C_CARD,
             fg=C_TEXT_MUTED,
             font=(FONT_FAMILY, 8),
-        ).pack(anchor="w", pady=(2, 0))
+        ).pack(anchor="w", pady=(3, 10))
 
-        self.stop_btn = PillButton(
-            ctrl_row,
-            "End Logging",
-            self._toggle_logging,
-            bg=C_RED_BTN,
-            hover_bg=C_RED_BTN_HOVER,
-            fg="#ffffff",
-            padx=14,
-            pady=7,
-        )
-        self.stop_btn.pack(side="right", padx=(10, 0))
+        ext_btns = tk.Frame(ex, bg=C_CARD)
+        ext_btns.pack(fill="x")
 
-        # Activity Log Console
-        log_card = tk.Frame(
-            self.overview_frame,
+        if self._browsers:
+            for b in self._browsers[:3]:
+                b_name = b["name"].replace("Google ", "").replace("Microsoft ", "")
+                RoundedButton(
+                    ext_btns,
+                    f"+ {b_name}",
+                    lambda browser=b: self._install_browser_ext(browser),
+                    bg=C_BTN_SEC,
+                    hover_bg=C_BTN_SEC_HOVER,
+                    fg=C_GOLD,
+                    border=C_BORDER,
+                    parent_bg=C_CARD,
+                    padx=14,
+                    height=34,
+                ).pack(side="left", padx=(0, 8))
+        else:
+            RoundedButton(
+                ext_btns,
+                "Open Extension Folder",
+                lambda: self._open_ext_folder("chromium"),
+                bg=C_BTN_SEC,
+                hover_bg=C_BTN_SEC_HOVER,
+                fg=C_GOLD,
+                border=C_BORDER,
+                parent_bg=C_CARD,
+                height=34,
+            ).pack(side="left", padx=(0, 8))
+
+        RoundedButton(
+            ext_btns,
+            "Open Folder",
+            lambda: self._open_ext_folder("chromium"),
+            bg=C_CARD_ALT,
+            hover_bg=C_BTN_SEC_HOVER,
+            fg=C_TEXT_MUTED,
+            border=C_BORDER_SUBTLE,
+            parent_bg=C_CARD,
+            padx=12,
+            height=34,
+        ).pack(side="right")
+
+        self.ext_hint_lbl = tk.Label(
+            ex,
+            text="",
             bg=C_CARD,
-            padx=14,
-            pady=12,
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
+            fg=C_GREEN,
+            font=(FONT_FAMILY, 8),
+            wraplength=560,
+            justify="left",
         )
+        # Packed dynamically only when a message is shown so card height stays crisp
+
+        # Activity Log Card
+        log_card = RoundedCard(self.overview_frame, radius=14, padx=16, pady=12)
         log_card.pack(fill="both", expand=True)
+        lc = log_card.inner
 
         tk.Label(
-            log_card,
+            lc,
             text="ACTIVITY LOG",
             bg=C_CARD,
             fg=C_TEXT_DIM,
@@ -585,7 +859,7 @@ class TemperanceV2App:
         ).pack(anchor="w", pady=(0, 6))
 
         self.log_text = tk.Text(
-            log_card,
+            lc,
             bg=C_INPUT,
             fg=C_TEXT_MUTED,
             insertbackground=C_GOLD,
@@ -597,81 +871,74 @@ class TemperanceV2App:
             wrap="word",
             padx=10,
             pady=8,
-            height=7,
+            height=4,
         )
         self.log_text.pack(fill="both", expand=True)
         self._log("Temperance ready. Daily reports & AI settings live on your web dashboard.")
 
     def _make_kpi_tile(self, parent: tk.Frame, col: int, label: str, value: str) -> tk.Label:
         padx = (0, 6) if col == 0 else ((6, 0) if col == 2 else (3, 3))
-        tile = tk.Frame(
-            parent,
-            bg=C_CARD,
-            padx=14,
-            pady=12,
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
-        )
-        tile.grid(row=0, column=col, sticky="nsew", padx=padx)
+        card = RoundedCard(parent, radius=13, padx=14, pady=11)
+        card.grid(row=0, column=col, sticky="nsew", padx=padx)
         tk.Label(
-            tile,
+            card.inner,
             text=label,
             bg=C_CARD,
             fg=C_TEXT_DIM,
             font=(FONT_FAMILY, 7, "bold"),
         ).pack(anchor="w")
         val_lbl = tk.Label(
-            tile,
+            card.inner,
             text=value,
             bg=C_CARD,
             fg=C_TEXT,
             font=(FONT_FAMILY, 11, "bold"),
         )
-        val_lbl.pack(anchor="w", pady=(4, 0))
+        val_lbl.pack(anchor="w", pady=(3, 0))
         return val_lbl
 
     # ── Exempt Apps Tab ──────────────────────────────────────────────────────
 
     def _build_exemptions_tab(self) -> None:
-        # Partner transparency banner
-        banner = tk.Frame(
+        banner = RoundedCard(
             self.exempt_frame,
-            bg=C_AMBER_BG,
-            padx=14,
-            pady=10,
-            highlightthickness=1,
-            highlightbackground="#5c4318",
+            fill=C_AMBER_BG,
+            border=C_AMBER_BORDER,
+            radius=13,
+            padx=16,
+            pady=11,
         )
         banner.pack(fill="x", pady=(0, 12))
         tk.Label(
-            banner,
+            banner.inner,
             text="Partner Notification Active",
             bg=C_AMBER_BG,
             fg=C_AMBER,
             font=(FONT_FAMILY, 9, "bold"),
         ).pack(anchor="w")
         tk.Label(
-            banner,
+            banner.inner,
             text="Exempted apps skip window titles and on-device OCR. Adding or removing any exemption immediately notifies your accountability partner.",
             bg=C_AMBER_BG,
-            fg="#e2cfa0",
+            fg="#e4d0a1",
             font=(FONT_FAMILY, 8),
-            wraplength=500,
+            wraplength=540,
             justify="left",
         ).pack(anchor="w", pady=(2, 0))
 
-        # Add Exemption Form Card
-        add_card = self._card(self.exempt_frame)
+        add_card = RoundedCard(self.exempt_frame, radius=14, padx=18, pady=14)
+        add_card.pack(fill="x", pady=(0, 12))
+        ac = add_card.inner
+
         tk.Label(
-            add_card,
+            ac,
             text="Add App / Program Exemption",
             bg=C_CARD,
             fg=C_TEXT,
             font=(FONT_FAMILY, 10, "bold"),
         ).pack(anchor="w", pady=(0, 8))
 
-        # Running app picker row
-        pick_row = tk.Frame(add_card, bg=C_CARD)
+        pick_row = tk.Frame(ac, bg=C_CARD)
         pick_row.pack(fill="x", pady=(0, 8))
         tk.Label(
             pick_row,
@@ -687,24 +954,26 @@ class TemperanceV2App:
             textvariable=self.running_var,
             state="readonly",
             style="Dark.TCombobox",
-            width=28,
+            width=30,
         )
         self.running_combo.pack(side="left", fill="x", expand=True)
         self.running_combo.bind("<<ComboboxSelected>>", self._on_pick_running_app)
 
-        PillButton(
+        RoundedButton(
             pick_row,
             "↻",
             self._refresh_running_apps_dropdown,
             bg=C_BTN_SEC,
             hover_bg=C_BTN_SEC_HOVER,
             fg=C_TEXT,
-            padx=9,
-            pady=4,
+            border=C_BORDER,
+            parent_bg=C_CARD,
+            width=36,
+            height=30,
+            radius=8,
         ).pack(side="left", padx=(6, 0))
 
-        # App identifier + Reason inputs
-        inputs_row = tk.Frame(add_card, bg=C_CARD)
+        inputs_row = tk.Frame(ac, bg=C_CARD)
         inputs_row.pack(fill="x", pady=(0, 10))
         inputs_row.columnconfigure(0, weight=1)
         inputs_row.columnconfigure(1, weight=1)
@@ -713,14 +982,8 @@ class TemperanceV2App:
         col1.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         tk.Label(col1, text="Process / App Name", bg=C_CARD, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)).pack(anchor="w")
         self.exempt_app_entry = tk.Entry(
-            col1,
-            bg=C_INPUT,
-            fg=C_TEXT,
-            insertbackground=C_GOLD,
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
-            highlightcolor=C_GOLD,
+            col1, bg=C_INPUT, fg=C_TEXT, insertbackground=C_GOLD, relief="flat",
+            highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_GOLD,
             font=(FONT_FAMILY, 9),
         )
         self.exempt_app_entry.pack(fill="x", ipady=6, pady=(3, 0))
@@ -729,85 +992,64 @@ class TemperanceV2App:
         col2.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         tk.Label(col2, text="Reason for Partner (optional)", bg=C_CARD, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)).pack(anchor="w")
         self.exempt_reason_entry = tk.Entry(
-            col2,
-            bg=C_INPUT,
-            fg=C_TEXT,
-            insertbackground=C_GOLD,
-            relief="flat",
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
-            highlightcolor=C_GOLD,
+            col2, bg=C_INPUT, fg=C_TEXT, insertbackground=C_GOLD, relief="flat",
+            highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_GOLD,
             font=(FONT_FAMILY, 9),
         )
         self.exempt_reason_entry.pack(fill="x", ipady=6, pady=(3, 0))
 
-        action_row = tk.Frame(add_card, bg=C_CARD)
+        action_row = tk.Frame(ac, bg=C_CARD)
         action_row.pack(fill="x")
-        self.add_exempt_btn = PillButton(
+        self.add_exempt_btn = RoundedButton(
             action_row,
             "+ Exempt App & Notify Partner",
             self._add_exemption,
             bg=C_GOLD,
             hover_bg=C_GOLD_HOVER,
             fg=C_BG,
+            parent_bg=C_CARD,
+            width=225,
+            height=35,
         )
         self.add_exempt_btn.pack(side="left")
 
         self.exempt_msg_lbl = tk.Label(
-            action_row,
-            text="",
-            bg=C_CARD,
-            fg=C_TEXT_MUTED,
-            font=(FONT_FAMILY, 8),
+            action_row, text="", bg=C_CARD, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)
         )
         self.exempt_msg_lbl.pack(side="left", padx=(10, 0))
 
-        # Active Exemptions List Card
-        list_card = tk.Frame(
-            self.exempt_frame,
-            bg=C_CARD,
-            padx=14,
-            pady=12,
-            highlightthickness=1,
-            highlightbackground=C_BORDER,
-        )
+        # Active Exemptions Card
+        list_card = RoundedCard(self.exempt_frame, radius=14, padx=16, pady=12)
         list_card.pack(fill="both", expand=True)
+        lc = list_card.inner
 
-        hdr = tk.Frame(list_card, bg=C_CARD)
+        hdr = tk.Frame(lc, bg=C_CARD)
         hdr.pack(fill="x", pady=(0, 8))
         tk.Label(
-            hdr,
-            text="ACTIVE EXEMPTIONS",
-            bg=C_CARD,
-            fg=C_TEXT_DIM,
-            font=(FONT_FAMILY, 8, "bold"),
+            hdr, text="ACTIVE EXEMPTIONS", bg=C_CARD, fg=C_TEXT_DIM, font=(FONT_FAMILY, 8, "bold")
         ).pack(side="left")
-        PillButton(
+        RoundedButton(
             hdr,
             "Refresh",
             lambda: threading.Thread(target=self._bg_sync_exemptions, daemon=True).start(),
             bg=C_CARD_ALT,
             hover_bg=C_BTN_SEC_HOVER,
             fg=C_TEXT_MUTED,
-            padx=10,
-            pady=3,
+            border=C_BORDER_SUBTLE,
+            parent_bg=C_CARD,
+            width=76,
+            height=26,
+            radius=8,
             font=(FONT_FAMILY, 8, "bold"),
         ).pack(side="right")
 
-        # Scrollable canvas for exemption items
-        canvas_wrap = tk.Frame(list_card, bg=C_CARD)
+        canvas_wrap = tk.Frame(lc, bg=C_CARD, height=190)
         canvas_wrap.pack(fill="both", expand=True)
+        canvas_wrap.pack_propagate(False)
 
-        self.exempt_canvas = tk.Canvas(
-            canvas_wrap,
-            bg=C_CARD,
-            highlightthickness=0,
-        )
+        self.exempt_canvas = tk.Canvas(canvas_wrap, bg=C_CARD, highlightthickness=0)
         scrollbar = ttk.Scrollbar(
-            canvas_wrap,
-            orient="vertical",
-            command=self.exempt_canvas.yview,
-            style="Dark.Vertical.TScrollbar",
+            canvas_wrap, orient="vertical", command=self.exempt_canvas.yview, style="Dark.Vertical.TScrollbar"
         )
         self.exempt_list_inner = tk.Frame(self.exempt_canvas, bg=C_CARD)
         self.exempt_list_inner.bind(
@@ -824,6 +1066,40 @@ class TemperanceV2App:
         self.exempt_canvas.configure(yscrollcommand=scrollbar.set)
         self.exempt_canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+
+    # ── Extension Installer Actions ──────────────────────────────────────────
+
+    def _set_ext_hint(self, text: str, fg: str) -> None:
+        self.ext_hint_lbl.configure(text=text, fg=fg)
+        if text and not self.ext_hint_lbl.winfo_ismapped():
+            self.ext_hint_lbl.pack(anchor="w", pady=(8, 0))
+
+    def _install_browser_ext(self, browser: dict[str, str]) -> None:
+        res = extension_installer.install_extension_for_browser(browser)
+        if res.get("ok"):
+            path_to_copy = res.get("path", "")
+            if path_to_copy:
+                try:
+                    self.root.clipboard_clear()
+                    self.root.clipboard_append(path_to_copy)
+                except Exception:
+                    pass
+            msg = res.get("message", "Extension loader opened.")
+            self._set_ext_hint(msg, C_GREEN)
+            self._log(msg)
+        else:
+            err = res.get("error", "Could not open browser.")
+            self._set_ext_hint(err, C_RED)
+            self._log(f"Extension setup error: {err}")
+
+    def _open_ext_folder(self, family: str) -> None:
+        ok, info = extension_installer.open_extension_folder(family)
+        if ok:
+            self._set_ext_hint(f"Opened folder: {info}", C_TEXT_MUTED)
+        else:
+            self._set_ext_hint(info, C_RED)
+
+    # ── Exemptions Actions ───────────────────────────────────────────────────
 
     def _refresh_running_apps_dropdown(self) -> None:
         apps = _list_running_user_apps()
@@ -844,7 +1120,7 @@ class TemperanceV2App:
             self.root.after(0, self._render_exemptions_list)
 
     def _render_exemptions_list(self) -> None:
-        self.tab_exempt_btn.configure(text=f"Exempt Apps ({len(self._exemptions)})")
+        self.tab_exempt_btn.set_style(text=f"Exempt Apps ({len(self._exemptions)})")
         for child in self.exempt_list_inner.winfo_children():
             child.destroy()
 
@@ -860,72 +1136,58 @@ class TemperanceV2App:
             return
 
         for item in self._exemptions:
-            row = tk.Frame(
+            card = RoundedCard(
                 self.exempt_list_inner,
-                bg=C_INPUT,
+                fill=C_INPUT,
+                border=C_BORDER_SUBTLE,
+                parent_bg=C_CARD,
+                radius=10,
                 padx=12,
-                pady=9,
-                highlightthickness=1,
-                highlightbackground=C_BORDER_SUBTLE,
+                pady=8,
             )
-            row.pack(fill="x", pady=(0, 6))
-
-            left = tk.Frame(row, bg=C_INPUT)
-            left.pack(side="left", fill="x", expand=True)
-
-            top = tk.Frame(left, bg=C_INPUT)
-            top.pack(anchor="w")
-            disp = str(item.get("display_name") or item.get("app_identifier") or "")
-            ident = str(item.get("app_identifier") or "")
-            plat = str(item.get("platform") or "all")
-
-            tk.Label(top, text=disp, bg=C_INPUT, fg=C_TEXT, font=(FONT_FAMILY, 9, "bold")).pack(side="left")
-            if ident and ident.lower() != disp.lower():
-                tk.Label(top, text=f"({ident})", bg=C_INPUT, fg=C_TEXT_DIM, font=(FONT_MONO, 8)).pack(side="left", padx=(6, 0))
-            tk.Label(
-                top,
-                text=plat,
-                bg=C_CARD_ALT,
-                fg=C_TEXT_MUTED,
-                font=(FONT_FAMILY, 7, "bold"),
-                padx=6,
-                pady=1,
-            ).pack(side="left", padx=(8, 0))
-
-            if item.get("high_risk"):
-                tk.Label(
-                    top,
-                    text="Partner Flagged Risk",
-                    bg=C_RED_BG,
-                    fg=C_RED,
-                    font=(FONT_FAMILY, 7, "bold"),
-                    padx=6,
-                    pady=1,
-                ).pack(side="left", padx=(6, 0))
-
-            reason = str(item.get("reason") or "")
-            if reason:
-                tk.Label(
-                    left,
-                    text=reason,
-                    bg=C_INPUT,
-                    fg=C_TEXT_MUTED,
-                    font=(FONT_FAMILY, 8),
-                ).pack(anchor="w", pady=(2, 0))
+            card.pack(fill="x", pady=(0, 6))
+            row = card.inner
 
             ex_id = item.get("id")
+            disp = str(item.get("display_name") or item.get("app_identifier") or "")
             if ex_id is not None:
-                PillButton(
+                RoundedButton(
                     row,
                     "Remove",
                     lambda eid=int(ex_id), name=disp: self._remove_exemption(eid, name),
                     bg=C_CARD_ALT,
                     hover_bg=C_RED_BTN,
                     fg=C_TEXT_MUTED,
-                    padx=10,
-                    pady=4,
+                    parent_bg=C_INPUT,
+                    width=74,
+                    height=28,
+                    radius=8,
                     font=(FONT_FAMILY, 8, "bold"),
                 ).pack(side="right", padx=(8, 0))
+
+            left = tk.Frame(row, bg=C_INPUT)
+            left.pack(side="left", fill="x", expand=True)
+
+            top = tk.Frame(left, bg=C_INPUT)
+            top.pack(anchor="w")
+            ident = str(item.get("app_identifier") or "")
+            plat = str(item.get("platform") or "all")
+            tk.Label(top, text=disp, bg=C_INPUT, fg=C_TEXT, font=(FONT_FAMILY, 9, "bold")).pack(side="left")
+            if ident and ident.lower() != disp.lower():
+                tk.Label(top, text=f"({ident})", bg=C_INPUT, fg=C_TEXT_DIM, font=(FONT_MONO, 8)).pack(side="left", padx=(6, 0))
+            tk.Label(
+                top, text=plat, bg=C_CARD_ALT, fg=C_TEXT_MUTED,
+                font=(FONT_FAMILY, 7, "bold"), padx=6, pady=1,
+            ).pack(side="left", padx=(8, 0))
+            if item.get("high_risk"):
+                tk.Label(
+                    top, text="Partner Flagged Risk", bg=C_RED_BG, fg=C_RED,
+                    font=(FONT_FAMILY, 7, "bold"), padx=6, pady=1,
+                ).pack(side="left", padx=(6, 0))
+
+            reason = str(item.get("reason") or "")
+            if reason:
+                tk.Label(left, text=reason, bg=C_INPUT, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)).pack(anchor="w", pady=(2, 0))
 
     def _add_exemption(self) -> None:
         app_name = self.exempt_app_entry.get().strip()
@@ -992,10 +1254,10 @@ class TemperanceV2App:
         dev_name = store.get_setting("device_name", platform.node())
 
         if stopped:
-            self.status_pill.configure(text="● Logging Paused", bg=C_RED_BG, fg=C_RED)
+            self.status_pill.update_pill("● Logging Paused", C_RED_BG, C_RED, "#6b2231")
             self.stop_btn.set_style(text="Resume Logging", bg="#0f766e", hover_bg="#0d9488", fg="#ffffff")
         else:
-            self.status_pill.configure(text="● Active Logging", bg=C_GREEN_BG, fg=C_GREEN)
+            self.status_pill.update_pill("● Active Logging", C_GREEN_BG, C_GREEN, C_GREEN_BORDER)
             self.stop_btn.set_style(text="End Logging", bg=C_RED_BTN, hover_bg=C_RED_BTN_HOVER, fg="#ffffff")
 
         self.kpi_link_val.configure(
@@ -1009,16 +1271,33 @@ class TemperanceV2App:
         )
         self.device_title_lbl.configure(text=dev_name)
         self.link_btn.set_style(text="Relink Account" if linked else "Sign In & Link Device")
-        self.tab_exempt_btn.configure(text=f"Exempt Apps ({len(store.get_exempt_apps())})")
+        self.tab_exempt_btn.set_style(text=f"Exempt Apps ({len(store.get_exempt_apps())})")
 
-        self.root.after(5000, self._refresh_status)
+        # Poll live daemon/extension status asynchronously
+        def _poll_daemon() -> None:
+            st = extension_installer.check_daemon_status()
+            if not st.get("running"):
+                txt, col = "Daemon not running", C_TEXT_DIM
+            elif st.get("chromium_connected") or st.get("firefox_connected"):
+                parts = []
+                if st.get("chromium_connected"):
+                    parts.append("Chromium")
+                if st.get("firefox_connected"):
+                    parts.append("Firefox")
+                txt, col = f"● Connected ({', '.join(parts)})", C_GREEN
+            else:
+                txt, col = "Not connected yet", C_AMBER
+            self.root.after(0, lambda: self.ext_status_lbl.configure(text=txt, fg=col))
+
+        threading.Thread(target=_poll_daemon, daemon=True).start()
+        self.root.after(6000, self._refresh_status)
 
     def _open_dashboard(self) -> None:
         base = store.get_setting("web_api_url", DEFAULT_WEB_URL).rstrip("/")
         webbrowser.open(f"{base}/dashboard")
 
     def _open_link_modal(self) -> None:
-        modal = DarkModal(self.root, "Sign In & Link Device", width=410)
+        modal = DarkModal(self.root, "Sign In & Link Device", width=420)
         b = modal.body
 
         tk.Label(b, text="Link Computer to Temperance", bg=C_BG, fg=C_TEXT, font=(FONT_FAMILY, 12, "bold")).pack(anchor="w")
@@ -1084,14 +1363,14 @@ class TemperanceV2App:
 
             threading.Thread(target=_worker, daemon=True).start()
 
-        submit_btn = PillButton(btn_row, "Link Device", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG)
+        submit_btn = RoundedButton(btn_row, "Link Device", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, parent_bg=C_BG, width=124, height=36)
         submit_btn.pack(side="right")
-        PillButton(btn_row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT).pack(side="right", padx=(0, 8))
+        RoundedButton(btn_row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=96, height=36).pack(side="right", padx=(0, 8))
         email_e.focus_set()
 
     def _sync_now(self) -> None:
         self.sync_btn.set_disabled(True)
-        self._log("Syncing queued events & exemptions…")
+        self._log("Syncing queued events & privacy/exemption settings…")
 
         def _worker() -> None:
             n = logger_daemon.sync_queued_events()
@@ -1139,7 +1418,7 @@ class TemperanceV2App:
             self._refresh_status()
             return
 
-        modal = DarkModal(self.root, "End Logging?", width=430)
+        modal = DarkModal(self.root, "End Logging?", width=440)
         b = modal.body
         tk.Label(b, text="End Activity Logging?", bg=C_BG, fg=C_RED, font=(FONT_FAMILY, 12, "bold")).pack(anchor="w")
         tk.Label(
@@ -1148,7 +1427,7 @@ class TemperanceV2App:
             bg=C_BG,
             fg=C_TEXT_MUTED,
             font=(FONT_FAMILY, 9),
-            wraplength=380,
+            wraplength=390,
             justify="left",
         ).pack(anchor="w", pady=(6, 12))
 
@@ -1158,7 +1437,7 @@ class TemperanceV2App:
             highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_GOLD,
             font=(FONT_FAMILY, 9),
         )
-        reason_e.pack(fill="x", ipady=6, pady=(4, 14))
+        reason_e.pack(fill="x", ipady=6, pady=(4, 16))
 
         row = tk.Frame(b, bg=C_BG)
         row.pack(fill="x")
@@ -1171,8 +1450,8 @@ class TemperanceV2App:
             self._log("Logging ended. Immediate alert sent to partner.")
             self._refresh_status()
 
-        PillButton(row, "End Logging & Alert Partner", _confirm, bg=C_RED_BTN, hover_bg=C_RED_BTN_HOVER, fg="#ffffff").pack(side="right")
-        PillButton(row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT).pack(side="right", padx=(0, 8))
+        RoundedButton(row, "End Logging & Alert Partner", _confirm, bg=C_RED_BTN, hover_bg=C_RED_BTN_HOVER, fg="#ffffff", parent_bg=C_BG, width=215, height=36).pack(side="right")
+        RoundedButton(row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=94, height=36).pack(side="right", padx=(0, 8))
 
 
 def main() -> None:

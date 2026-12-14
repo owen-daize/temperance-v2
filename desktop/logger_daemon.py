@@ -273,12 +273,18 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/v2/status":
+            now = time.time()
+            with _hb_lock:
+                chromium_ok = (now - _extension_heartbeats.get("chromium", 0.0)) < EXTENSION_TIMEOUT_SEC
+                firefox_ok = (now - _extension_heartbeats.get("firefox", 0.0)) < EXTENSION_TIMEOUT_SEC
             self._send_json(
                 200,
                 {
                     "ok": True,
                     "version": CLIENT_VERSION,
                     "logging_active": not is_logging_stopped_by_user(),
+                    "chromium_connected": chromium_ok,
+                    "firefox_connected": firefox_ok,
                 },
             )
             return

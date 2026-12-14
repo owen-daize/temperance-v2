@@ -25,6 +25,8 @@ mkdir "%DATA_DIR%" 2>nul
 xcopy /Y /Q "%SCRIPT_DIR%*.py" "%INSTALL_DIR%\desktop\" >nul
 copy /Y "%SCRIPT_DIR%requirements.txt" "%INSTALL_DIR%\desktop\requirements.txt" >nul
 if exist "%SCRIPT_DIR%assets" xcopy /Y /Q /E "%SCRIPT_DIR%assets\*" "%INSTALL_DIR%\desktop\assets\" >nul
+if exist "%SCRIPT_DIR%..\extension-chromium" xcopy /Y /Q /E "%SCRIPT_DIR%..\extension-chromium\*" "%INSTALL_DIR%\extension-chromium\" >nul
+if exist "%SCRIPT_DIR%..\extension-firefox" xcopy /Y /Q /E "%SCRIPT_DIR%..\extension-firefox\*" "%INSTALL_DIR%\extension-firefox\" >nul
 
 REM Allow signed-in user to read/write the shared data dir for app_ui.py
 icacls "%DATA_DIR%" /grant "BUILTIN\Users:(OI)(CI)M" /T /Q >nul
