@@ -2,8 +2,8 @@
     <string name="app_name">Temperance</string>
 
     <!-- Accessibility -->
-    <string name="accessibility_service_label">Temperance Content Monitor</string>
-    <string name="accessibility_service_description">Reads visible text on screen and sends it to the Temperance AI for content analysis. Required for the accountability and blocking features to work. Disabling this service effectively turns off content filtering — if your accountability level is Locked, Moderate, or Strict, your accountability partner will be notified.</string>
+    <string name="accessibility_service_label">Temperance Daily Logger</string>
+    <string name="accessibility_service_description">Quietly logs browser URLs, app sessions, and offline on-device OCR text for your once-daily AI accountability review (zero screenshots saved or uploaded). Disabling this service immediately alerts your accountability partner.</string>
 
     <!-- Device admin -->
     <string name="device_admin_label">Temperance Uninstall Protection</string>
@@ -11,7 +11,7 @@
 
     <!-- Foreground service -->
     <string name="monitor_service_notification_title">Temperance is active</string>
-    <string name="monitor_service_notification_text">Monitoring content and enforcing your accountability settings.</string>
+    <string name="monitor_service_notification_text">Quietly logging daily activity for your evening review.</string>
 
     <!-- Navigation (bottom bar — 5 tabs) -->
     <string name="nav_dashboard">Dashboard</string>

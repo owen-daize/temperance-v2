@@ -33,6 +33,14 @@ class DailyActivityLogger(
     var isStoppedByUser: Boolean = false
         private set
 
+    @Volatile
+    var lastSyncMs: Long = 0L
+        private set
+
+    @Volatile
+    var queuedCount: Int = 0
+        private set
+
     private val sensitivePackages = setOf(
         "com.x8bit.bitwarden", "com.onepassword.android", "com.lastpass.lpandroid",
         "com.dashlane", "keepass2android.keepass2android",
@@ -140,13 +148,16 @@ class DailyActivityLogger(
             if (buffer.isEmpty()) emptyList() else buffer.toList()
         }
         val ok = webSync.ingestV2Events(batch)
-        if (ok && batch.isNotEmpty()) {
-            lock.withLock {
-                // Remove exactly the items we uploaded
-                repeat(minOf(batch.size, buffer.size)) { buffer.removeAt(0) }
+        if (ok) {
+            lastSyncMs = System.currentTimeMillis()
+            if (batch.isNotEmpty()) {
+                lock.withLock {
+                    repeat(minOf(batch.size, buffer.size)) { buffer.removeAt(0) }
+                    queuedCount = buffer.size
+                }
+                Log.i(TAG, "Flushed ${batch.size} v2 events to Temperance webapp")
+                return batch.size
             }
-            Log.i(TAG, "Flushed ${batch.size} v2 events to Temperance webapp")
-            return batch.size
         }
         return 0
     }
@@ -157,6 +168,7 @@ class DailyActivityLogger(
                 buffer.removeAt(0)
             }
             buffer.add(event)
+            queuedCount = buffer.size
         }
     }
 

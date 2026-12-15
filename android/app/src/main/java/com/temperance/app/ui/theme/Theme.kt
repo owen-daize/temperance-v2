@@ -14,16 +14,16 @@ import androidx.core.view.WindowCompat
 private val DarkColors = darkColorScheme(
     primary = Gold,
     onPrimary = Navy900,
-    primaryContainer = GoldMuted,
-    onPrimaryContainer = Navy900,
+    primaryContainer = GoldDim,
+    onPrimaryContainer = GoldBright,
     secondary = GoldBright,
     onSecondary = Navy900,
     background = Navy900,
-    onBackground = Color.White,
+    onBackground = Color(0xFFF3F4F6),
     surface = Navy800,
-    onSurface = Color.White,
+    onSurface = Color(0xFFF3F4F6),
     surfaceVariant = Navy700,
-    onSurfaceVariant = Color(0xFFD0D0DC),
+    onSurfaceVariant = Gray,
     outline = Navy600,
     error = Red,
     onError = Color.White,
@@ -37,25 +37,25 @@ private val LightColors = lightColorScheme(
     secondary = GoldMuted,
     onSecondary = Color.White,
     background = Light100,
-    onBackground = Color(0xFF1C1B1F),
+    onBackground = Color(0xFF1A1D29),
     surface = Light200,
-    onSurface = Color(0xFF1C1B1F),
+    onSurface = Color(0xFF1A1D29),
     surfaceVariant = Light300,
-    onSurfaceVariant = Color(0xFF5A5A6A),
+    onSurfaceVariant = Color(0xFF5B6478),
     outline = Light400,
-    error = Red,
+    error = RedBtn,
     onError = Color.White,
 )
 
 @Composable
 fun TemperanceTheme(
-    themeMode: String = "system",  // "system", "dark", "light"
+    themeMode: String = "dark", // defaults to sleek midnight-navy matching desktop & web
     content: @Composable () -> Unit,
 ) {
     val useDark = when (themeMode) {
-        "dark" -> true
         "light" -> false
-        else -> isSystemInDarkTheme()
+        "system" -> isSystemInDarkTheme()
+        else -> true
     }
     val colors = if (useDark) DarkColors else LightColors
 
@@ -64,9 +64,11 @@ fun TemperanceTheme(
         SideEffect {
             val window = (view.context as? android.app.Activity)?.window
             window?.let {
-                val statusColor = if (useDark) Navy900 else Light100
-                it.statusBarColor = statusColor.toArgb()
-                it.navigationBarColor = statusColor.toArgb()
+                val barColor = if (useDark) Navy850 else Light100
+                @Suppress("DEPRECATION")
+                it.statusBarColor = barColor.toArgb()
+                @Suppress("DEPRECATION")
+                it.navigationBarColor = barColor.toArgb()
                 WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = !useDark
             }
         }

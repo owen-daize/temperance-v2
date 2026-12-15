@@ -118,6 +118,13 @@ class TemperanceMonitorService : LifecycleService() {
 
     private fun startSyncLoop() {
         lifecycleScope.launch(Dispatchers.IO) {
+            // Pull exemptions + PII redaction terms shortly after service startup
+            delay(3_000L)
+            try {
+                logger.flushToServer()
+            } catch (e: Exception) {
+                Log.w(TAG, "initial v2 sync failed", e)
+            }
             while (true) {
                 delay(SYNC_INTERVAL_MS)
                 try {

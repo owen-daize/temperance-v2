@@ -273,6 +273,77 @@ class WebSyncClient(private val config: ConfigRepository) {
         }
     }
 
+    data class RemoteAppExemption(
+        val id: Int,
+        val appIdentifier: String,
+        val displayName: String,
+        val platform: String,
+        val reason: String,
+        val highRisk: Boolean,
+    )
+
+    suspend fun fetchExemptApps(): Pair<Boolean, List<RemoteAppExemption>> = withContext(Dispatchers.IO) {
+        if (config.webSyncToken.isNullOrBlank()) {
+            return@withContext Pair(false, emptyList())
+        }
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/v2/exemptions")
+                .get()
+                .applyAuth()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use Pair(false, emptyList())
+                val text = resp.body?.string() ?: ""
+                val map = moshi.adapter(Map::class.java).fromJson(text) as? Map<*, *>
+                val rawList = map?.get("exemptions") as? List<*> ?: emptyList<Any>()
+                val parsed = rawList.mapNotNull { entry ->
+                    val m = entry as? Map<*, *> ?: return@mapNotNull null
+                    val id = (m["id"] as? Number)?.toInt() ?: return@mapNotNull null
+                    val ident = m["app_identifier"]?.toString()?.trim() ?: return@mapNotNull null
+                    RemoteAppExemption(
+                        id = id,
+                        appIdentifier = ident,
+                        displayName = m["display_name"]?.toString()?.trim()?.ifBlank { ident } ?: ident,
+                        platform = m["platform"]?.toString() ?: "all",
+                        reason = m["reason"]?.toString() ?: "",
+                        highRisk = m["high_risk"] == true,
+                    )
+                }
+                cachedExemptPackages = parsed.map { it.appIdentifier.lowercase() }.toSet()
+                Pair(true, parsed)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "fetchExemptApps failed", e)
+            Pair(false, emptyList())
+        }
+    }
+
+    suspend fun removeAppExemption(exemptionId: Int): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        if (config.webSyncToken.isNullOrBlank()) {
+            return@withContext Pair(false, "Device not linked yet")
+        }
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/v2/exemptions?id=$exemptionId")
+                .delete()
+                .applyAuth()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val text = resp.body?.string() ?: ""
+                if (resp.isSuccessful) {
+                    fetchExemptApps()
+                    Pair(true, "Exemption removed — partner notified")
+                } else {
+                    Pair(false, "HTTP ${resp.code}: $text")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "removeAppExemption failed", e)
+            Pair(false, e.message ?: "Failed to remove exemption")
+        }
+    }
+
     suspend fun addAppExemption(
         packageName: String,
         displayName: String = packageName,

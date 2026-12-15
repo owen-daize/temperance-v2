@@ -2,6 +2,8 @@ package com.temperance.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +30,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.WebSyncClient
@@ -35,66 +40,117 @@ import com.temperance.app.service.TemperanceAccessibilityService
 import com.temperance.app.service.TemperanceMonitorService
 import com.temperance.app.ui.components.BadgeKind
 import com.temperance.app.ui.components.FieldRow
+import com.temperance.app.ui.components.KpiTile
 import com.temperance.app.ui.components.Section
 import com.temperance.app.ui.components.SectionBadge
+import com.temperance.app.ui.theme.Amber
+import com.temperance.app.ui.theme.Gold
 import com.temperance.app.ui.theme.Green
+import com.temperance.app.ui.theme.Navy600
+import com.temperance.app.ui.theme.Navy900
+import com.temperance.app.ui.theme.Red
+import com.temperance.app.ui.theme.RedBtn
 import com.temperance.app.v2.AndroidAuditScanner
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Temperance v2 Dashboard — Passive Daily Logger status, readiness audit,
- * web dashboard link, and voluntary End/Resume Logging (with immediate partner alert).
+ * Temperance v2 Overview Screen — mirrors the sleek desktop & web dashboard.
  */
 @Composable
-fun DashboardScreen(app: TemperanceApplication) {
+fun DashboardScreen(
+    app: TemperanceApplication,
+    isStopped: Boolean,
+    onStoppedChanged: (Boolean) -> Unit,
+    onGoToSetup: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val webSync = remember { WebSyncClient(app.config) }
 
-    var isStopped by remember {
-        mutableStateOf(TemperanceMonitorService.currentLogger?.isStoppedByUser == true)
-    }
     var statusMessage by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var showStopDialog by remember { mutableStateOf(false) }
     var stopReason by remember { mutableStateOf("") }
-    var showExemptDialog by remember { mutableStateOf(false) }
-    var exemptPkg by remember { mutableStateOf("") }
-    var exemptReason by remember { mutableStateOf("") }
 
     val a11yConnected = TemperanceAccessibilityService.current != null
     val linked = !app.config.webSyncToken.isNullOrBlank()
+    val logger = TemperanceMonitorService.currentLogger
+    val queuedCount = logger?.queuedCount ?: 0
+    val lastSyncLabel = remember(logger?.lastSyncMs, statusMessage) {
+        val ms = logger?.lastSyncMs ?: 0L
+        if (ms <= 0L) "Never"
+        else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ms))
+    }
 
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(top = 12.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Section(
-            title = "Daily Accountability Logger (v2)",
-            description = "Quietly logs activity & on-device OCR text for your once-daily high-reasoning AI review.",
-            badge = SectionBadge(
-                if (isStopped) "Stopped" else "Active",
-                if (isStopped) BadgeKind.DANGER else BadgeKind.OK,
-            ),
+        // 3-Tile KPI Row matching Desktop UI
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                if (isStopped) "Logging stopped by user (partner alerted)" else "Logging active",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (isStopped) MaterialTheme.colorScheme.error else Green,
+            KpiTile(
+                label = "Account",
+                value = if (linked) "Linked" else "Unlinked",
+                valueColor = if (linked) Green else Amber,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(8.dp))
-            FieldRow("Account linked", if (linked) "Yes" else "Not linked (open Setup)")
-            FieldRow("Accessibility reader", if (a11yConnected) "Connected" else "Disconnected")
-            FieldRow("Partner", app.config.partnerEmail ?: "Manage on Web Dashboard")
+            KpiTile(
+                label = "Reader",
+                value = if (a11yConnected) "Active" else "Off",
+                valueColor = if (a11yConnected) Green else Red,
+                modifier = Modifier.weight(1f),
+            )
+            KpiTile(
+                label = "Last Sync",
+                value = lastSyncLabel,
+                modifier = Modifier.weight(1f),
+            )
         }
 
+        // Device & Sync Card
         Section(
-            title = "Actions",
-            description = "Daily reports, strictness tiers, custom watch-outs, and partner AI memory live on the web dashboard.",
+            title = Build.MODEL ?: "Android Device",
+            description = "Quietly logs browser, app, and on-device OCR text for your single daily AI review. Zero screenshots uploaded.",
+            badge = SectionBadge(
+                if (isStopped) "Paused" else "Active",
+                if (isStopped) BadgeKind.Danger else BadgeKind.Active,
+            ),
         ) {
+            FieldRow("Account", app.config.userEmail ?: "Not linked yet", if (linked) MaterialTheme.colorScheme.onSurface else Amber)
+            FieldRow("Partner", app.config.partnerEmail ?: "Manage on Web Dashboard")
+            FieldRow("Queued events", queuedCount.toString())
+
+            Spacer(Modifier.height(12.dp))
+
+            if (!linked || !a11yConnected) {
+                Button(
+                    onClick = onGoToSetup,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Gold,
+                        contentColor = Navy900,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                ) {
+                    Text(
+                        if (!linked) "Complete Account Setup" else "Enable Accessibility Reader",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
             Button(
                 onClick = {
                     val intent = Intent(
@@ -103,9 +159,14 @@ fun DashboardScreen(app: TemperanceApplication) {
                     )
                     context.startActivity(intent)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (linked && a11yConnected) Gold else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (linked && a11yConnected) Navy900 else Gold,
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(44.dp),
             ) {
-                Text("Open Web Dashboard")
+                Text("Open Web Dashboard ↗", fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(8.dp))
@@ -116,64 +177,73 @@ fun DashboardScreen(app: TemperanceApplication) {
             ) {
                 OutlinedButton(
                     enabled = !busy,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Navy600),
                     onClick = {
                         busy = true
-                        statusMessage = "Syncing buffered activity…"
+                        statusMessage = "Syncing queued activity & privacy settings…"
                         scope.launch {
                             val count = TemperanceMonitorService.currentLogger?.flushToServer() ?: 0
                             statusMessage = "Synced $count queued event(s)."
                             busy = false
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(42.dp),
                 ) {
                     Text("Sync Now")
                 }
 
                 OutlinedButton(
                     enabled = !busy,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Navy600),
                     onClick = {
                         busy = true
-                        statusMessage = "Running device readiness scan…"
+                        statusMessage = "Running read-only device readiness scan…"
                         scope.launch {
                             val inv = AndroidAuditScanner.collectInventory(context)
                             val (ok, msg) = webSync.uploadOnboardingAudit(inv)
                             statusMessage = if (ok) {
-                                "Readiness audit complete! View findings on the Web Dashboard."
+                                "Readiness audit complete! View your checklist on the Web Dashboard."
                             } else {
                                 "Audit failed: $msg"
                             }
                             busy = false
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).height(42.dp),
                 ) {
-                    Text("Run Readiness Audit")
+                    Text("Readiness Audit")
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            OutlinedButton(
-                enabled = !busy,
-                onClick = { showExemptDialog = true },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Exempt an App (Notifies Partner)")
+            if (statusMessage.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Gold,
+                )
             }
+        }
 
-            Spacer(Modifier.height(10.dp))
-
+        // Prominent Voluntary Accountability Control Card
+        Section(
+            title = "Voluntary Accountability Control",
+            description = "You can pause activity logging anytime. Your accountability partner is notified immediately via Push and/or Email.",
+        ) {
             if (!isStopped) {
-                OutlinedButton(
+                Button(
                     enabled = !busy,
                     onClick = { showStopDialog = true },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RedBtn,
+                        contentColor = Color.White,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
                 ) {
-                    Text("End Logging (Alerts Partner Immediately)")
+                    Text("End Logging (Alerts Partner)", fontWeight = FontWeight.Bold)
                 }
             } else {
                 Button(
@@ -183,24 +253,20 @@ fun DashboardScreen(app: TemperanceApplication) {
                         scope.launch {
                             TemperanceMonitorService.currentLogger?.resumeLogging()
                                 ?: webSync.reportLoggingState("resume", "")
-                            isStopped = false
-                            statusMessage = "Logging resumed."
+                            onStoppedChanged(false)
+                            statusMessage = "Logging resumed (partner notified)."
                             busy = false
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0F766E),
+                        contentColor = Color.White,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
                 ) {
-                    Text("Resume Logging")
+                    Text("Resume Logging", fontWeight = FontWeight.Bold)
                 }
-            }
-
-            if (statusMessage.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    statusMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -208,14 +274,14 @@ fun DashboardScreen(app: TemperanceApplication) {
     if (showStopDialog) {
         AlertDialog(
             onDismissRequest = { showStopDialog = false },
-            title = { Text("End Activity Logging?") },
+            title = { Text("End Activity Logging?", color = Red) },
             text = {
                 Column {
                     Text(
                         "Your accountability partner will receive an IMMEDIATE alert via Push and/or Email, " +
-                            "and this pause will be recorded in today's daily report.",
+                            "and this pause will appear in today's daily report.",
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = stopReason,
                         onValueChange = { stopReason = it },
@@ -233,72 +299,18 @@ fun DashboardScreen(app: TemperanceApplication) {
                         scope.launch {
                             TemperanceMonitorService.currentLogger?.stopLoggingByUser(stopReason)
                                 ?: webSync.reportLoggingState("stop_by_user", stopReason)
-                            isStopped = true
+                            onStoppedChanged(true)
                             stopReason = ""
-                            statusMessage = "Logging stopped. Immediate alert sent to partner."
+                            statusMessage = "Logging paused. Immediate alert sent to partner."
                             busy = false
                         }
                     },
                 ) {
-                    Text("End Logging", color = MaterialTheme.colorScheme.error)
+                    Text("End Logging", color = Red, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showStopDialog = false }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-
-    if (showExemptDialog) {
-        AlertDialog(
-            onDismissRequest = { showExemptDialog = false },
-            title = { Text("Exempt an App") },
-            text = {
-                Column {
-                    Text(
-                        "Exempted apps skip text & OCR capture. Your accountability partner will be notified immediately.",
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = exemptPkg,
-                        onValueChange = { exemptPkg = it },
-                        label = { Text("App name or package (e.g. com.bank.app)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = exemptReason,
-                        onValueChange = { exemptReason = it },
-                        label = { Text("Optional reason for partner") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val pkg = exemptPkg.trim()
-                        if (pkg.isBlank()) return@TextButton
-                        showExemptDialog = false
-                        busy = true
-                        scope.launch {
-                            val (ok, msg) = webSync.addAppExemption(pkg, pkg, exemptReason)
-                            statusMessage = if (ok) "Exempted $pkg — partner notified." else "Failed: $msg"
-                            exemptPkg = ""
-                            exemptReason = ""
-                            busy = false
-                        }
-                    },
-                ) {
-                    Text("Exempt & Notify Partner")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showExemptDialog = false }) {
                     Text("Cancel")
                 }
             },

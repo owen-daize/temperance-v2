@@ -1,38 +1,40 @@
 package com.temperance.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build as AndroidBuild
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -42,36 +44,46 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.temperance.app.TemperanceApplication
-import com.temperance.app.ui.screens.AppsScreen
-import com.temperance.app.ui.screens.BlockingScreen
-import com.temperance.app.ui.screens.ChallengesScreen
+import com.temperance.app.service.TemperanceMonitorService
+import com.temperance.app.ui.components.TemperanceBrandBar
 import com.temperance.app.ui.screens.DashboardScreen
-import com.temperance.app.ui.screens.MonitorScreen
-import com.temperance.app.ui.screens.MoreScreen
-import com.temperance.app.ui.screens.NotificationsScreen
-import com.temperance.app.ui.screens.ScheduleScreen
-import com.temperance.app.ui.screens.SettingsScreen
+import com.temperance.app.ui.screens.ExemptAppsScreen
 import com.temperance.app.ui.screens.SetupScreen
-import com.temperance.app.ui.screens.StatisticsScreen
+import com.temperance.app.ui.theme.Gold
+import com.temperance.app.ui.theme.GoldDim
+import com.temperance.app.ui.theme.Gray
+import com.temperance.app.ui.theme.Navy600
+import com.temperance.app.ui.theme.Navy850
 import com.temperance.app.ui.theme.TemperanceTheme
 
 /**
- * Single-activity Compose host. Five bottom-nav tabs:
- *   Dashboard | Blocking | Schedule | Monitor | More
- *
- * "More" opens a hub with: Apps, Notifications, Statistics, Settings.
- * Setup is shown as a full-screen modal on first launch, then accessible
- * from Settings.
+ * Temperance v2 Main Activity — Sleek 3-tab Compose interface matching
+ * the desktop app and website:
+ *   Overview | Exempt Apps | Setup
  */
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Request POST_NOTIFICATIONS on Android 13+ so the foreground monitor notification is visible
+        if (AndroidBuild.VERSION.SDK_INT >= AndroidBuild.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    100,
+                )
+            }
+        }
+
         setContent {
             val app = TemperanceApplication.instance
-            TemperanceTheme(themeMode = app.config.themeMode) {
+            TemperanceTheme(themeMode = app.config.themeMode.ifBlank { "dark" }) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    TemperanceApp(
+                    TemperanceV2App(
                         onOpenOverlaySettings = ::openOverlaySettings,
                         onOpenAccessibilitySettings = ::openAccessibilitySettings,
                         onOpenUsageAccessSettings = ::openUsageAccessSettings,
@@ -84,8 +96,9 @@ class MainActivity : ComponentActivity() {
 
     private fun openOverlaySettings() {
         if (AndroidBuild.VERSION.SDK_INT >= AndroidBuild.VERSION_CODES.M) {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")))
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+            )
         }
     }
 
@@ -105,21 +118,17 @@ class MainActivity : ComponentActivity() {
 private data class NavItem(
     val route: String,
     val label: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val icon: ImageVector,
 )
 
-private val baseNavItems = listOf(
-    NavItem("dashboard", "Dashboard", Icons.Filled.Dashboard),
-    NavItem("blocking",  "Blocking",  Icons.Filled.Block),
-    NavItem("schedule",  "Schedule",  Icons.Filled.Schedule),
-    NavItem("monitor",   "Monitor",   Icons.Filled.Visibility),
-    NavItem("more",      "More",      Icons.Filled.MoreHoriz),
+private val v2NavItems = listOf(
+    NavItem("overview", "Overview", Icons.Filled.Dashboard),
+    NavItem("exemptions", "Exempt Apps", Icons.Filled.Shield),
+    NavItem("setup", "Setup", Icons.Filled.Settings),
 )
-
-private val challengeNavItem = NavItem("challenges", "Challenges", Icons.Filled.Lock)
 
 @Composable
-private fun TemperanceApp(
+private fun TemperanceV2App(
     onOpenOverlaySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
@@ -130,21 +139,10 @@ private fun TemperanceApp(
     val backStack by nav.currentBackStackEntryAsState()
     val currentDest = backStack?.destination
 
-    // Dynamic nav: show Challenges tab when challenge layer is on
-    var challengeLayerVisible by remember { mutableStateOf(app.config.challengeLayerEnabled) }
-    // Refresh when navigating between screens
-    LaunchedEffect(currentDest?.route) {
-        challengeLayerVisible = app.config.challengeLayerEnabled
-    }
-    val navItems = remember(challengeLayerVisible) {
-        buildList {
-            addAll(baseNavItems.dropLast(1)) // Dashboard, Blocking, Schedule, Monitor
-            if (challengeLayerVisible) add(challengeNavItem)
-            add(baseNavItems.last()) // More
-        }
+    var isStopped by remember {
+        mutableStateOf(TemperanceMonitorService.currentLogger?.isStoppedByUser == true)
     }
 
-    // First-launch: show setup instead of main nav
     var setupComplete by rememberSaveable { mutableStateOf(app.config.tutorialCompleted) }
 
     if (!setupComplete) {
@@ -163,30 +161,53 @@ private fun TemperanceApp(
     }
 
     Scaffold(
+        topBar = { TemperanceBrandBar(isStopped = isStopped) },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-            ) {
-                navItems.forEach { item ->
-                    val selected = currentDest?.hierarchy?.any { it.route == item.route } == true
-                    NavigationBarItem(
-                        icon = { Icon(item.icon, contentDescription = null) },
-                        label = {
-                            Text(
-                                item.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        },
-                        selected = selected,
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f),
-                        ),
-                        onClick = {
-                            nav.navigate(item.route) {
+            Column {
+                HorizontalDivider(color = Navy600, thickness = 1.dp)
+                NavigationBar(containerColor = Navy850) {
+                    v2NavItems.forEach { item ->
+                        val selected = currentDest?.hierarchy?.any { it.route == item.route } == true
+                        NavigationBarItem(
+                            icon = { Icon(item.icon, contentDescription = item.label) },
+                            label = {
+                                Text(
+                                    item.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                            selected = selected,
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Gold,
+                                selectedTextColor = Gold,
+                                unselectedIconColor = Gray,
+                                unselectedTextColor = Gray,
+                                indicatorColor = GoldDim,
+                            ),
+                            onClick = {
+                                nav.navigate(item.route) {
+                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(Modifier.padding(innerPadding)) {
+            NavHost(navController = nav, startDestination = "overview") {
+                composable("overview") {
+                    DashboardScreen(
+                        app = app,
+                        isStopped = isStopped,
+                        onStoppedChanged = { isStopped = it },
+                        onGoToSetup = {
+                            nav.navigate("setup") {
                                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
@@ -194,37 +215,8 @@ private fun TemperanceApp(
                         },
                     )
                 }
-            }
-        },
-    ) { innerPadding ->
-        Column(Modifier.padding(innerPadding)) {
-            NavHost(navController = nav, startDestination = "dashboard") {
-                composable("dashboard") { DashboardScreen(app) }
-                composable("blocking") {
-                    BlockingScreen(app, onChallengeLayerChanged = { on ->
-                        challengeLayerVisible = on
-                    })
-                }
-                composable("schedule")  { ScheduleScreen(app) }
-                composable("monitor")   { MonitorScreen(app) }
-                composable("more") {
-                    MoreScreen(onNavigate = { route ->
-                        nav.navigate(route) { launchSingleTop = true }
-                    })
-                }
-                composable("challenges") { ChallengesScreen(app) }
-                // Sub-screens from More menu (no bottom bar highlight, but bar still visible)
-                composable("apps")           { AppsScreen(app) }
-                composable("notifications")  { NotificationsScreen(app) }
-                composable("statistics")     { StatisticsScreen(app) }
-                composable("settings") {
-                    SettingsScreen(
-                        app = app,
-                        onOpenOverlaySettings = onOpenOverlaySettings,
-                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                        onOpenUsageAccessSettings = onOpenUsageAccessSettings,
-                        onOpenDeviceAdminSettings = onOpenDeviceAdminSettings,
-                    )
+                composable("exemptions") {
+                    ExemptAppsScreen(app = app)
                 }
                 composable("setup") {
                     SetupScreen(
@@ -239,4 +231,3 @@ private fun TemperanceApp(
         }
     }
 }
-
