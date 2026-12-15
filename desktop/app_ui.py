@@ -799,57 +799,18 @@ class TemperanceV2App:
         )
         self.ext_status_lbl.pack(side="right")
 
-        tk.Label(
+        self.ext_installed_lbl = tk.Label(
             ex,
-            text="Add the lightweight passive extension to your browser with one click.",
+            text="",
             bg=C_CARD,
             fg=C_TEXT_MUTED,
             font=(FONT_FAMILY, 8),
-        ).pack(anchor="w", pady=(3, 10))
+        )
+        self.ext_installed_lbl.pack(anchor="w", pady=(3, 10))
 
-        ext_btns = tk.Frame(ex, bg=C_CARD)
-        ext_btns.pack(fill="x")
-
-        if self._browsers:
-            for b in self._browsers[:3]:
-                b_name = b["name"].replace("Google ", "").replace("Microsoft ", "")
-                RoundedButton(
-                    ext_btns,
-                    f"+ {b_name}",
-                    lambda browser=b: self._install_browser_ext(browser),
-                    bg=C_BTN_SEC,
-                    hover_bg=C_BTN_SEC_HOVER,
-                    fg=C_GOLD,
-                    border=C_BORDER,
-                    parent_bg=C_CARD,
-                    padx=14,
-                    height=34,
-                ).pack(side="left", padx=(0, 8))
-        else:
-            RoundedButton(
-                ext_btns,
-                "Open Extension Folder",
-                lambda: self._open_ext_folder("chromium"),
-                bg=C_BTN_SEC,
-                hover_bg=C_BTN_SEC_HOVER,
-                fg=C_GOLD,
-                border=C_BORDER,
-                parent_bg=C_CARD,
-                height=34,
-            ).pack(side="left", padx=(0, 8))
-
-        RoundedButton(
-            ext_btns,
-            "Open Folder",
-            lambda: self._open_ext_folder("chromium"),
-            bg=C_CARD_ALT,
-            hover_bg=C_BTN_SEC_HOVER,
-            fg=C_TEXT_MUTED,
-            border=C_BORDER_SUBTLE,
-            parent_bg=C_CARD,
-            padx=12,
-            height=34,
-        ).pack(side="right")
+        self.ext_btns = tk.Frame(ex, bg=C_CARD)
+        self.ext_btns.pack(fill="x")
+        self._rebuild_browser_buttons()
 
         self.ext_hint_lbl = tk.Label(
             ex,
@@ -1086,6 +1047,69 @@ class TemperanceV2App:
 
     # ── Extension Installer Actions ──────────────────────────────────────────
 
+    def _rebuild_browser_buttons(self) -> None:
+        self._browsers = extension_installer.detect_installed_browsers()
+        for w in self.ext_btns.winfo_children():
+            w.destroy()
+
+        installed_names = [
+            b["name"].replace("Google ", "").replace("Microsoft ", "")
+            for b in self._browsers
+            if b.get("installed")
+        ]
+        if installed_names:
+            self.ext_installed_lbl.configure(
+                text=f"Installed on: {', '.join(installed_names)}  ·  Click any browser to install or refresh.",
+                fg=C_GREEN,
+            )
+        else:
+            self.ext_installed_lbl.configure(
+                text="Not installed on any browser yet — click a browser below for 1-click install.",
+                fg=C_TEXT_MUTED,
+            )
+
+        if self._browsers:
+            for b in self._browsers[:3]:
+                b_name = b["name"].replace("Google ", "").replace("Microsoft ", "")
+                is_inst = bool(b.get("installed"))
+                RoundedButton(
+                    self.ext_btns,
+                    f"✓ {b_name}" if is_inst else f"+ {b_name}",
+                    lambda browser=b: self._install_browser_ext(browser),
+                    bg=C_GREEN_BG if is_inst else C_BTN_SEC,
+                    hover_bg="#123d2d" if is_inst else C_BTN_SEC_HOVER,
+                    fg=C_GREEN if is_inst else C_GOLD,
+                    border=C_GREEN_BORDER if is_inst else C_BORDER,
+                    parent_bg=C_CARD,
+                    padx=14,
+                    height=34,
+                ).pack(side="left", padx=(0, 8))
+        else:
+            RoundedButton(
+                self.ext_btns,
+                "Open Extension Folder",
+                lambda: self._open_ext_folder("chromium"),
+                bg=C_BTN_SEC,
+                hover_bg=C_BTN_SEC_HOVER,
+                fg=C_GOLD,
+                border=C_BORDER,
+                parent_bg=C_CARD,
+                height=34,
+            ).pack(side="left", padx=(0, 8))
+
+        RoundedButton(
+            self.ext_btns,
+            "Open Folder",
+            lambda: self._open_ext_folder("chromium"),
+            bg=C_CARD_ALT,
+            hover_bg=C_BTN_SEC_HOVER,
+            fg=C_TEXT_MUTED,
+            border=C_BORDER_SUBTLE,
+            parent_bg=C_CARD,
+            padx=12,
+            height=34,
+        ).pack(side="right")
+
     def _set_ext_hint(self, text: str, fg: str) -> None:
         self.ext_hint_lbl.configure(text=text, fg=fg)
         if text and not self.ext_hint_lbl.winfo_ismapped():
@@ -1111,6 +1135,7 @@ class TemperanceV2App:
                     msg = res.get("message", f"Installed into {bname}.")
                     self._set_ext_hint(msg, C_GREEN)
                     self._log(msg)
+                    self._rebuild_browser_buttons()
                     self._refresh_status()
                 else:
                     err = res.get("error", "Extension install failed.")

@@ -147,7 +147,70 @@ def detect_installed_browsers() -> list[dict[str, str]]:
                         })
             except Exception:
                 pass
+    for b in browsers:
+        b["installed"] = is_extension_installed_for_browser(b)
     return browsers
+
+
+def is_extension_installed_for_browser(browser: dict[str, Any]) -> bool:
+    """Return True if the Temperance extension policy / package is installed for this browser."""
+    family = str(browser.get("family", "chromium"))
+    name = str(browser.get("name", ""))
+
+    if family == "firefox":
+        if IS_WINDOWS:
+            return False
+        policy_path = Path("/etc/firefox/policies/policies.json")
+        if policy_path.exists():
+            try:
+                if _FIREFOX_EXT_ID in policy_path.read_text(encoding="utf-8", errors="ignore"):
+                    return True
+            except Exception:
+                pass
+        share_xpi = Path(f"/usr/share/mozilla/extensions/{_FIREFOX_APP_GUID}/{_FIREFOX_EXT_ID}.xpi")
+        return share_xpi.exists()
+
+    if IS_WINDOWS:
+        try:
+            import winreg  # type: ignore
+            reg_map = {
+                "Google Chrome": r"SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist",
+                "Brave": r"SOFTWARE\Policies\BraveSoftware\Brave\ExtensionInstallForcelist",
+                "Microsoft Edge": r"SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallForcelist",
+                "Vivaldi": r"SOFTWARE\Policies\Vivaldi\ExtensionInstallForcelist",
+            }
+            sub = reg_map.get(name)
+            if not sub:
+                return False
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, sub) as k:
+                i = 0
+                while True:
+                    try:
+                        _, val, _ = winreg.EnumValue(k, i)
+                        if "chrome-update.xml" in str(val):
+                            return True
+                        i += 1
+                    except OSError:
+                        break
+        except Exception:
+            return False
+        return False
+
+    policy_dir, ext_drop_dir = _LINUX_CHROMIUM_TARGETS.get(name, ("", ""))
+    if policy_dir:
+        pf = Path(policy_dir) / "temperance-v2.json"
+        if pf.exists():
+            try:
+                txt = pf.read_text(encoding="utf-8", errors="ignore")
+                if "chrome-update.xml" in txt or "force_installed" in txt:
+                    return True
+            except Exception:
+                pass
+    if ext_drop_dir:
+        ext_id = store.get_setting("chromium_ext_id", "")
+        if ext_id and (Path(ext_drop_dir) / f"{ext_id}.json").exists():
+            return True
+    return False
 
 
 def check_daemon_status() -> dict[str, Any]:
