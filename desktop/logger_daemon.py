@@ -663,6 +663,10 @@ def _close_pids(proc_name: str, pids: list[int]) -> None:
 def _check_unlogged_browsers() -> None:
     if is_logging_stopped_by_user():
         return
+    # Do not close browsers before the user has linked this device to an account
+    if not store.get_setting("web_api_key", ""):
+        _browser_warned_at.clear()
+        return
     now = time.time()
     if now - _daemon_start_ts < STARTUP_GRACE_SEC:
         return
