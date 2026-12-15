@@ -60,6 +60,7 @@ import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.WebSyncClient
 import com.temperance.app.receivers.TemperanceDeviceAdminReceiver
 import com.temperance.app.service.TemperanceAccessibilityService
+import com.temperance.app.service.TemperanceMonitorService
 import com.temperance.app.ui.components.BadgeKind
 import com.temperance.app.ui.components.FieldRow
 import com.temperance.app.ui.components.Section
@@ -761,6 +762,7 @@ fun SetupScreen(
                 TextButton(
                     onClick = {
                         webSync.unlinkAccount()
+                        scope.launch { TemperanceMonitorService.currentLogger?.clearQueue() }
                         showSignOutDialog = false
                         linked = false
                         authMessage = "Signed out. Sign in or create an account below."

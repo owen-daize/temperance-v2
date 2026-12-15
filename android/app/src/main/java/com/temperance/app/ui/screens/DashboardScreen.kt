@@ -138,8 +138,16 @@ fun DashboardScreen(
             title = Build.MODEL ?: "Android Device",
             description = "Quietly logs browser, app, and on-device OCR text for your single daily AI review. Zero screenshots uploaded.",
             badge = SectionBadge(
-                if (isStopped) "Paused" else "Active",
-                if (isStopped) BadgeKind.Danger else BadgeKind.Active,
+                when {
+                    !linked -> "Unlinked"
+                    isStopped -> "Paused"
+                    else -> "Active"
+                },
+                when {
+                    !linked -> BadgeKind.Warn
+                    isStopped -> BadgeKind.Danger
+                    else -> BadgeKind.Active
+                },
             ),
         ) {
             FieldRow("Account", app.config.userEmail ?: "Not linked yet", if (linked) MaterialTheme.colorScheme.onSurface else Amber)

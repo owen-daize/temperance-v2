@@ -93,6 +93,10 @@ def _get_api_creds() -> tuple[str, str]:
     return url, key
 
 
+def is_device_linked() -> bool:
+    return bool(store.get_setting("web_api_key", ""))
+
+
 def is_logging_stopped_by_user() -> bool:
     return store.get_setting("logging_stopped_by_user", "0") == "1"
 
@@ -372,6 +376,9 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/v2/event":
+            if not is_device_linked():
+                self._send_json(200, {"ok": True, "unlinked": True})
+                return
             if is_logging_stopped_by_user():
                 self._send_json(200, {"ok": True, "paused": True})
                 return
@@ -539,9 +546,10 @@ def _run_window_logger() -> None:
         )
 
     while not _shutdown_event.is_set():
-        if is_logging_stopped_by_user():
+        if not is_device_linked() or is_logging_stopped_by_user():
             if current_key is not None:
-                _flush(current_key, session_start)
+                if is_device_linked():
+                    _flush(current_key, session_start)
                 current_key = None
             _shutdown_event.wait(WINDOW_POLL_SEC)
             continue
@@ -776,6 +784,7 @@ def _candidate_history_files() -> list[Path]:
 
 
 def _poll_system_logs() -> None:
+    linked = is_device_linked()
     if is_logging_stopped_by_user():
         return
 
@@ -783,8 +792,8 @@ def _poll_system_logs() -> None:
         key = str(path)
         try:
             size = path.stat().st_size
-            if key not in _file_offsets:
-                _file_offsets[key] = size  # start tailing from current EOF
+            if key not in _file_offsets or not linked:
+                _file_offsets[key] = size  # start tailing from current EOF once linked
                 continue
             if size < _file_offsets[key]:
                 _file_offsets[key] = 0
@@ -813,7 +822,7 @@ def _poll_system_logs() -> None:
             key = str(dpkg_log)
             try:
                 size = dpkg_log.stat().st_size
-                if key not in _file_offsets:
+                if key not in _file_offsets or not linked:
                     _file_offsets[key] = size
                 else:
                     if size < _file_offsets[key]:

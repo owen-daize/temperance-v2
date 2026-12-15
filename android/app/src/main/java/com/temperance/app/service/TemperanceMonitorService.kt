@@ -143,7 +143,9 @@ class TemperanceMonitorService : LifecycleService() {
             delay(45_000L)
             while (true) {
                 val connected = TemperanceAccessibilityService.current != null
-                if (!connected && !logger.isStoppedByUser && !alertedMissingA11y) {
+                if (!webSync.isLinked()) {
+                    alertedMissingA11y = false
+                } else if (!connected && !logger.isStoppedByUser && !alertedMissingA11y) {
                     alertedMissingA11y = true
                     webSync.reportLoggingState(
                         "tamper_alert",

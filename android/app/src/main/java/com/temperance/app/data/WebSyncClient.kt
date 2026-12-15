@@ -318,6 +318,8 @@ class WebSyncClient(private val config: ConfigRepository) {
         }
     }
 
+    fun isLinked(): Boolean = !config.webSyncToken.isNullOrBlank()
+
     fun unlinkAccount() {
         config.webSyncToken = null
         config.partnerEmail = null

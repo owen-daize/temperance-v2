@@ -76,11 +76,25 @@ class DailyActivityLogger(
     )
 
     init {
-        loadQueueFromDisk()
+        if (webSync.isLinked()) {
+            loadQueueFromDisk()
+        } else {
+            // Never retain or log pre-link activity before the user links an account
+            try { queueFile?.delete() } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun clearQueue() {
+        lock.withLock {
+            buffer.clear()
+            queuedCount = 0
+            _queuedCountFlow.value = 0
+            persistQueueLocked()
+        }
     }
 
     suspend fun recordAccessibilitySnapshot(snapshot: TemperanceAccessibilityService.ContentSnapshot) {
-        if (isStoppedByUser) return
+        if (!webSync.isLinked() || isStoppedByUser) return
         val now = System.currentTimeMillis()
         val pkg = snapshot.packageName
         val pkgLower = pkg.lowercase()
@@ -181,6 +195,7 @@ class DailyActivityLogger(
         title: String,
         snippet: String,
     ) {
+        if (!webSync.isLinked()) return
         enqueue(
             mutableMapOf(
                 "timestamp" to Instant.now().toString(),
