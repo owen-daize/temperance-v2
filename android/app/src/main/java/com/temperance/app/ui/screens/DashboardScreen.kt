@@ -24,6 +24,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,11 +79,11 @@ fun DashboardScreen(
     val a11yConnected = TemperanceAccessibilityService.current != null
     val linked = !app.config.webSyncToken.isNullOrBlank()
     val logger = TemperanceMonitorService.currentLogger
-    val queuedCount = logger?.queuedCount ?: 0
-    val lastSyncLabel = remember(logger?.lastSyncMs, statusMessage) {
-        val ms = logger?.lastSyncMs ?: 0L
-        if (ms <= 0L) "Never"
-        else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ms))
+    val queuedCount by (logger?.queuedCountFlow?.collectAsState() ?: remember { mutableStateOf(0) })
+    val lastSyncMs by (logger?.lastSyncMsFlow?.collectAsState() ?: remember { mutableStateOf(0L) })
+    val lastSyncLabel = remember(lastSyncMs, statusMessage) {
+        if (lastSyncMs <= 0L) "Never"
+        else SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(lastSyncMs))
     }
 
     Column(

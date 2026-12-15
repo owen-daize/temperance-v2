@@ -3,6 +3,9 @@ package com.temperance.app.v2
 import android.util.Log
 import com.temperance.app.data.WebSyncClient
 import com.temperance.app.service.TemperanceAccessibilityService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.URI
@@ -40,6 +43,12 @@ class DailyActivityLogger(
     @Volatile
     var queuedCount: Int = 0
         private set
+
+    private val _queuedCountFlow = MutableStateFlow(0)
+    val queuedCountFlow: StateFlow<Int> = _queuedCountFlow.asStateFlow()
+
+    private val _lastSyncMsFlow = MutableStateFlow(0L)
+    val lastSyncMsFlow: StateFlow<Long> = _lastSyncMsFlow.asStateFlow()
 
     private val sensitivePackages = setOf(
         "com.x8bit.bitwarden", "com.onepassword.android", "com.lastpass.lpandroid",
@@ -90,6 +99,7 @@ class DailyActivityLogger(
                 "duration_sec" to 0,
             )
         )
+        Log.i(TAG, "Captured $eventType app=$pkg domain=${domain ?: "-"} textLen=${textSample.length} queued=$queuedCount")
 
         // If accessibility text is sparse (opaque media/WebView/canvas app), run
         // on-device ML Kit OCR on a battery-friendly cooldown (25s).
@@ -109,6 +119,7 @@ class DailyActivityLogger(
                         "duration_sec" to 0,
                     )
                 )
+                Log.i(TAG, "Captured ocr_snapshot app=$pkg ocrLen=${ocrText.length} queued=$queuedCount")
             }
         }
     }
@@ -150,10 +161,12 @@ class DailyActivityLogger(
         val ok = webSync.ingestV2Events(batch)
         if (ok) {
             lastSyncMs = System.currentTimeMillis()
+            _lastSyncMsFlow.value = lastSyncMs
             if (batch.isNotEmpty()) {
                 lock.withLock {
                     repeat(minOf(batch.size, buffer.size)) { buffer.removeAt(0) }
                     queuedCount = buffer.size
+                    _queuedCountFlow.value = queuedCount
                 }
                 Log.i(TAG, "Flushed ${batch.size} v2 events to Temperance webapp")
                 return batch.size
@@ -169,6 +182,7 @@ class DailyActivityLogger(
             }
             buffer.add(event)
             queuedCount = buffer.size
+            _queuedCountFlow.value = queuedCount
         }
     }
 
