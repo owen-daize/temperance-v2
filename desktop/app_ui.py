@@ -736,13 +736,13 @@ class TemperanceV2App:
 
         self.link_btn = RoundedButton(
             btn_row,
-            "Sign In & Link Device",
+            "Sign In / Create Account",
             self._open_link_modal,
             bg=C_GOLD,
             hover_bg=C_GOLD_HOVER,
             fg=C_BG,
             parent_bg=C_CARD,
-            width=175,
+            width=192,
             height=36,
         )
         self.link_btn.pack(side="left", padx=(0, 8))
@@ -1307,11 +1307,17 @@ class TemperanceV2App:
         queued = store.pending_count()
         dev_name = store.get_setting("device_name", platform.node())
 
-        if stopped:
+        if not linked:
+            self.status_pill.update_pill("● Not Linked (Idle)", C_AMBER_BG, C_AMBER, C_AMBER_BORDER)
+            self.stop_btn.set_style(text="End Logging", bg=C_BTN_SEC, hover_bg=C_BTN_SEC, fg=C_TEXT_DIM)
+            self.stop_btn.set_disabled(True)
+        elif stopped:
             self.status_pill.update_pill("● Logging Paused", C_RED_BG, C_RED, "#6b2231")
+            self.stop_btn.set_disabled(False)
             self.stop_btn.set_style(text="Resume Logging", bg="#0f766e", hover_bg="#0d9488", fg="#ffffff")
         else:
             self.status_pill.update_pill("● Active Logging", C_GREEN_BG, C_GREEN, C_GREEN_BORDER)
+            self.stop_btn.set_disabled(False)
             self.stop_btn.set_style(text="End Logging", bg=C_RED_BTN, hover_bg=C_RED_BTN_HOVER, fg="#ffffff")
 
         self.kpi_link_val.configure(
@@ -1324,7 +1330,7 @@ class TemperanceV2App:
             fg=C_TEXT if last_sync else C_TEXT_DIM,
         )
         self.device_title_lbl.configure(text=dev_name)
-        self.link_btn.set_style(text="Relink Account" if linked else "Sign In & Link Device")
+        self.link_btn.set_style(text="Switch Account" if linked else "Sign In / Create Account")
         self.tab_exempt_btn.set_style(text=f"Exempt Apps ({len(store.get_exempt_apps())})")
 
         # Poll live daemon/extension status asynchronously
@@ -1351,16 +1357,50 @@ class TemperanceV2App:
         webbrowser.open(f"{base}/dashboard")
 
     def _open_link_modal(self) -> None:
-        modal = DarkModal(self.root, "Sign In & Link Device", width=420)
+        modal = DarkModal(self.root, "Temperance Account", width=450)
         b = modal.body
 
-        tk.Label(b, text="Link Computer to Temperance", bg=C_BG, fg=C_TEXT, font=(FONT_FAMILY, 12, "bold")).pack(anchor="w")
-        tk.Label(b, text="Sign in with your Temperance account to sync daily logs.", bg=C_BG, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)).pack(anchor="w", pady=(2, 14))
+        state: dict[str, Any] = {
+            "mode": "signin",        # "signin" | "register" | "verify"
+            "pending_uid": None,
+            "email": "",
+            "password": "",
+            "device_name": store.get_setting("device_name", platform.node()),
+        }
 
-        def _field(label: str, initial: str = "", show: str = "") -> tk.Entry:
-            tk.Label(b, text=label, bg=C_BG, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)).pack(anchor="w", pady=(6, 2))
+        title_lbl = tk.Label(b, text="Sign In & Link Computer", bg=C_BG, fg=C_TEXT, font=(FONT_FAMILY, 12, "bold"))
+        title_lbl.pack(anchor="w")
+        sub_lbl = tk.Label(
+            b,
+            text="Sign in to an existing Temperance account or create a new one. Logging starts once linked.",
+            bg=C_BG,
+            fg=C_TEXT_MUTED,
+            font=(FONT_FAMILY, 8),
+            wraplength=400,
+            justify="left",
+        )
+        sub_lbl.pack(anchor="w", pady=(2, 12))
+
+        # Segmented switcher: Sign In | Create Account
+        tab_bar = tk.Frame(b, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1, padx=3, pady=3)
+        tab_bar.pack(fill="x", pady=(0, 10))
+
+        form_host = tk.Frame(b, bg=C_BG)
+        form_host.pack(fill="x")
+
+        err_lbl = tk.Label(b, text="", bg=C_BG, fg=C_RED, font=(FONT_FAMILY, 8), wraplength=400, justify="left")
+        err_lbl.pack(anchor="w", pady=(8, 0))
+
+        btn_row = tk.Frame(b, bg=C_BG)
+        btn_row.pack(fill="x", pady=(14, 0))
+
+        entries: dict[str, tk.Entry] = {}
+        submit_btn_ref: list[RoundedButton] = []
+
+        def _make_field(parent: tk.Widget, label: str, initial: str = "", show: str = "") -> tk.Entry:
+            tk.Label(parent, text=label, bg=C_BG, fg=C_TEXT_MUTED, font=(FONT_FAMILY, 8)).pack(anchor="w", pady=(6, 2))
             e = tk.Entry(
-                b, bg=C_INPUT, fg=C_TEXT, insertbackground=C_GOLD, relief="flat",
+                parent, bg=C_INPUT, fg=C_TEXT, insertbackground=C_GOLD, relief="flat",
                 highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_GOLD,
                 font=(FONT_FAMILY, 9), show=show,
             )
@@ -1369,59 +1409,225 @@ class TemperanceV2App:
                 e.insert(0, initial)
             return e
 
-        email_e = _field("Email")
-        pass_e = _field("Password", show="•")
-        dev_e = _field("Device Name", initial=store.get_setting("device_name", platform.node()))
-        err_lbl = tk.Label(b, text="", bg=C_BG, fg=C_RED, font=(FONT_FAMILY, 8))
-        err_lbl.pack(anchor="w", pady=(8, 0))
+        def _link_device(email: str, pwd: str, dname: str) -> None:
+            base = store.get_setting("web_api_url", DEFAULT_WEB_URL).rstrip("/")
+            resp = requests.post(
+                f"{base}/api/auth/device-link",
+                json={"email": email, "password": pwd, "deviceName": dname},
+                timeout=15,
+            )
+            data = resp.json()
+            if resp.status_code == 200 and data.get("apiKey"):
+                store.set_setting("web_api_url", base)
+                store.set_setting("web_api_key", data["apiKey"])
+                store.set_setting("device_name", dname)
 
-        btn_row = tk.Frame(b, bg=C_BG)
-        btn_row.pack(fill="x", pady=(14, 0))
+                def _ok() -> None:
+                    if modal.winfo_exists():
+                        modal.destroy()
+                    self._log(f"Linked device '{dname}' successfully. Daily logging is now active.")
+                    self._refresh_status()
+                    threading.Thread(target=self._bg_sync_exemptions, daemon=True).start()
+
+                self.root.after(0, _ok)
+            else:
+                msg = data.get("error", f"HTTP {resp.status_code}")
+                self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
 
         def _submit() -> None:
-            email = email_e.get().strip()
-            pwd = pass_e.get()
-            dname = dev_e.get().strip() or platform.node()
-            if not email or not pwd:
-                err_lbl.configure(text="Email and password are required.")
-                return
-            submit_btn.set_disabled(True)
-            err_lbl.configure(text="Linking device…", fg=C_GOLD)
+            mode = state["mode"]
             base = store.get_setting("web_api_url", DEFAULT_WEB_URL).rstrip("/")
 
-            def _worker() -> None:
+            if mode == "signin":
+                email = entries["email"].get().strip()
+                pwd = entries["password"].get()
+                dname = entries["device"].get().strip() or platform.node()
+                if not email or not pwd:
+                    err_lbl.configure(text="Email and password are required.", fg=C_RED)
+                    return
+                submit_btn_ref[0].set_disabled(True)
+                err_lbl.configure(text="Signing in and linking device…", fg=C_GOLD)
+
+                def _w() -> None:
+                    try:
+                        _link_device(email, pwd, dname)
+                    except Exception as exc:
+                        self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+
+                threading.Thread(target=_w, daemon=True).start()
+
+            elif mode == "register":
+                email = entries["email"].get().strip()
+                pwd = entries["password"].get()
+                confirm = entries["confirm"].get()
+                dname = entries["device"].get().strip() or platform.node()
+                if not email or "@" not in email:
+                    err_lbl.configure(text="Enter a valid email address.", fg=C_RED)
+                    return
+                if len(pwd) < 8:
+                    err_lbl.configure(text="Password must be at least 8 characters.", fg=C_RED)
+                    return
+                if pwd != confirm:
+                    err_lbl.configure(text="Passwords do not match.", fg=C_RED)
+                    return
+                state["email"] = email
+                state["password"] = pwd
+                state["device_name"] = dname
+                submit_btn_ref[0].set_disabled(True)
+                err_lbl.configure(text="Creating your Temperance account…", fg=C_GOLD)
+
+                def _w() -> None:
+                    try:
+                        resp = requests.post(
+                            f"{base}/api/auth/register",
+                            json={"email": email, "password": pwd, "role": "user"},
+                            timeout=15,
+                        )
+                        data = resp.json()
+                        if resp.status_code == 200 and data.get("userId"):
+                            state["pending_uid"] = int(data["userId"])
+
+                            def _to_verify() -> None:
+                                state["mode"] = "verify"
+                                err_lbl.configure(text=f"Verification code sent to {email}.", fg=C_GREEN)
+                                _render()
+
+                            self.root.after(0, _to_verify)
+                        else:
+                            msg = data.get("error", f"HTTP {resp.status_code}")
+                            self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
+                    except Exception as exc:
+                        self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+
+                threading.Thread(target=_w, daemon=True).start()
+
+            elif mode == "verify":
+                code = "".join(ch for ch in entries["code"].get().strip() if ch.isdigit())
+                uid = state["pending_uid"]
+                if len(code) < 6 or not uid:
+                    err_lbl.configure(text="Enter the full 6-digit verification code.", fg=C_RED)
+                    return
+                submit_btn_ref[0].set_disabled(True)
+                err_lbl.configure(text="Verifying email and linking device…", fg=C_GOLD)
+
+                def _w() -> None:
+                    try:
+                        resp = requests.post(
+                            f"{base}/api/auth/verify",
+                            json={"userId": uid, "code": code},
+                            timeout=15,
+                        )
+                        data = resp.json()
+                        if resp.status_code != 200:
+                            msg = data.get("error", f"HTTP {resp.status_code}")
+                            self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
+                            return
+                        _link_device(state["email"], state["password"], state["device_name"])
+                    except Exception as exc:
+                        self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+
+                threading.Thread(target=_w, daemon=True).start()
+
+        def _resend() -> None:
+            uid = state["pending_uid"]
+            if not uid:
+                return
+            base = store.get_setting("web_api_url", DEFAULT_WEB_URL).rstrip("/")
+            err_lbl.configure(text="Resending code…", fg=C_GOLD)
+
+            def _w() -> None:
                 try:
-                    resp = requests.post(
-                        f"{base}/api/auth/device-link",
-                        json={"email": email, "password": pwd, "deviceName": dname},
-                        timeout=15,
-                    )
-                    data = resp.json()
-                    if resp.status_code == 200 and data.get("apiKey"):
-                        store.set_setting("web_api_url", base)
-                        store.set_setting("web_api_key", data["apiKey"])
-                        store.set_setting("device_name", dname)
-
-                        def _ok() -> None:
-                            modal.destroy()
-                            self._log(f"Linked device '{dname}' successfully.")
-                            self._refresh_status()
-                            threading.Thread(target=self._bg_sync_exemptions, daemon=True).start()
-
-                        self.root.after(0, _ok)
+                    resp = requests.put(f"{base}/api/auth/verify", json={"userId": uid}, timeout=15)
+                    if resp.status_code == 200:
+                        self.root.after(0, lambda: err_lbl.configure(text="New verification code sent.", fg=C_GREEN))
                     else:
-                        msg = data.get("error", f"HTTP {resp.status_code}")
-                        self.root.after(0, lambda: (submit_btn.set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
+                        msg = resp.json().get("error", f"HTTP {resp.status_code}")
+                        self.root.after(0, lambda: err_lbl.configure(text=msg, fg=C_RED))
                 except Exception as exc:
-                    self.root.after(0, lambda: (submit_btn.set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+                    self.root.after(0, lambda: err_lbl.configure(text=str(exc), fg=C_RED))
 
-            threading.Thread(target=_worker, daemon=True).start()
+            threading.Thread(target=_w, daemon=True).start()
 
-        submit_btn = RoundedButton(btn_row, "Link Device", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, parent_bg=C_BG, width=124, height=36)
-        submit_btn.pack(side="right")
-        RoundedButton(btn_row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=96, height=36).pack(side="right", padx=(0, 8))
+        def _set_mode(new_mode: str) -> None:
+            if "email" in entries and entries["email"].winfo_exists():
+                state["email"] = entries["email"].get().strip()
+            if "device" in entries and entries["device"].winfo_exists():
+                state["device_name"] = entries["device"].get().strip() or state["device_name"]
+            state["mode"] = new_mode
+            err_lbl.configure(text="")
+            _render()
+
+        def _render() -> None:
+            for w in tab_bar.winfo_children():
+                w.destroy()
+            for w in form_host.winfo_children():
+                w.destroy()
+            for w in btn_row.winfo_children():
+                w.destroy()
+            entries.clear()
+            submit_btn_ref.clear()
+
+            mode = state["mode"]
+            if mode in ("signin", "register"):
+                if not tab_bar.winfo_ismapped():
+                    tab_bar.pack(fill="x", pady=(0, 10), before=form_host)
+                for m_id, m_lbl in (("signin", "Sign In"), ("register", "Create Account")):
+                    active = mode == m_id
+                    RoundedButton(
+                        tab_bar,
+                        m_lbl,
+                        lambda m=m_id: _set_mode(m),
+                        bg=C_GOLD_DIM if active else C_CARD,
+                        hover_bg=C_GOLD_DIM if active else C_BTN_SEC_HOVER,
+                        fg=C_GOLD if active else C_TEXT_MUTED,
+                        border=C_GOLD if active else C_CARD,
+                        parent_bg=C_CARD,
+                        width=192,
+                        height=30,
+                    ).pack(side="left", expand=True, fill="x", padx=2)
+            else:
+                tab_bar.pack_forget()
+
+            if mode == "signin":
+                title_lbl.configure(text="Sign In & Link Computer")
+                sub_lbl.configure(text="Sign in with your Temperance account to start syncing daily logs.")
+                entries["email"] = _make_field(form_host, "Email", initial=state["email"])
+                entries["password"] = _make_field(form_host, "Password", show="•")
+                entries["device"] = _make_field(form_host, "Device Name", initial=state["device_name"])
+                sbtn = RoundedButton(btn_row, "Sign In & Link", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, parent_bg=C_BG, width=140, height=36)
+                sbtn.pack(side="right")
+                submit_btn_ref.append(sbtn)
+                RoundedButton(btn_row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=90, height=36).pack(side="right", padx=(0, 8))
+                modal.after(40, lambda: entries["email"].focus_set() if "email" in entries and entries["email"].winfo_exists() else None)
+
+            elif mode == "register":
+                title_lbl.configure(text="Create Temperance Account")
+                sub_lbl.configure(text="We'll email a 6-digit verification code, then automatically link this computer.")
+                entries["email"] = _make_field(form_host, "Email", initial=state["email"])
+                entries["password"] = _make_field(form_host, "Password (8+ characters)", show="•")
+                entries["confirm"] = _make_field(form_host, "Confirm Password", show="•")
+                entries["device"] = _make_field(form_host, "Device Name", initial=state["device_name"])
+                sbtn = RoundedButton(btn_row, "Create Account", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, parent_bg=C_BG, width=144, height=36)
+                sbtn.pack(side="right")
+                submit_btn_ref.append(sbtn)
+                RoundedButton(btn_row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=90, height=36).pack(side="right", padx=(0, 8))
+                modal.after(40, lambda: entries["email"].focus_set() if "email" in entries and entries["email"].winfo_exists() else None)
+
+            else:
+                title_lbl.configure(text="Verify Your Email")
+                sub_lbl.configure(text=f"Enter the 6-digit code sent to {state['email']}. This device will link automatically.")
+                entries["code"] = _make_field(form_host, "6-Digit Verification Code")
+                sbtn = RoundedButton(btn_row, "Verify & Link", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, parent_bg=C_BG, width=136, height=36)
+                sbtn.pack(side="right")
+                submit_btn_ref.append(sbtn)
+                RoundedButton(btn_row, "Resend", _resend, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_GOLD, border=C_BORDER, parent_bg=C_BG, width=82, height=36).pack(side="left")
+                RoundedButton(btn_row, "Back", lambda: _set_mode("register"), bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=76, height=36).pack(side="left", padx=(8, 0))
+                modal.after(40, lambda: entries["code"].focus_set() if "code" in entries and entries["code"].winfo_exists() else None)
+
+            modal.after(20, lambda: modal._center_and_grab(self.root, 450))
+
+        _render()
         modal.bind("<Return>", lambda _e: _submit())
-        modal.after(60, lambda: email_e.focus_set() if email_e.winfo_exists() else None)
         email_e.focus_set()
 
     def _sync_now(self) -> None:
