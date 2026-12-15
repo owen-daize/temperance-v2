@@ -287,7 +287,8 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True})
 
     def do_GET(self) -> None:
-        if self.path == "/v2/status":
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path == "/v2/status":
             now = time.time()
             with _hb_lock:
                 chromium_ok = (now - _extension_heartbeats.get("chromium", 0.0)) < EXTENSION_TIMEOUT_SEC
@@ -303,6 +304,54 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+
+        if clean_path == "/v2/chrome-update.xml":
+            ext_id = store.get_setting("chromium_ext_id", "")
+            ext_ver = store.get_setting("chromium_ext_version", "2.0.0")
+            if not ext_id:
+                meta_path = Path("/usr/local/share/temperance-v2/ext_meta.json")
+                if meta_path.exists():
+                    try:
+                        m = json.loads(meta_path.read_text(encoding="utf-8"))
+                        ext_id = str(m.get("ext_id", ""))
+                        ext_ver = str(m.get("version", "2.0.0"))
+                    except Exception:
+                        pass
+            if not ext_id:
+                self._send_json(404, {"error": "extension not packed yet"})
+                return
+            xml = (
+                "<?xml version='1.0' encoding='UTF-8'?>\n"
+                "<gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>\n"
+                f"  <app appid='{ext_id}'>\n"
+                f"    <updatecheck codebase='http://127.0.0.1:{LOCAL_PORT}/v2/extension.crx' version='{ext_ver}' />\n"
+                "  </app>\n"
+                "</gupdate>\n"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(xml)))
+            self.end_headers()
+            self.wfile.write(xml)
+            return
+
+        if clean_path == "/v2/extension.crx":
+            crx_candidates = [
+                store.get_data_dir() / "temperance-v2.crx",
+                Path("/usr/local/share/temperance-v2/temperance-v2.crx"),
+            ]
+            crx_file = next((p for p in crx_candidates if p.exists()), None)
+            if not crx_file:
+                self._send_json(404, {"error": "CRX not found"})
+                return
+            data = crx_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-chrome-extension")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self) -> None:

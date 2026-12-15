@@ -1075,22 +1075,34 @@ class TemperanceV2App:
             self.ext_hint_lbl.pack(anchor="w", pady=(8, 0))
 
     def _install_browser_ext(self, browser: dict[str, str]) -> None:
-        res = extension_installer.install_extension_for_browser(browser)
-        if res.get("ok"):
-            path_to_copy = res.get("path", "")
-            if path_to_copy:
-                try:
-                    self.root.clipboard_clear()
-                    self.root.clipboard_append(path_to_copy)
-                except Exception:
-                    pass
-            msg = res.get("message", "Extension loader opened.")
-            self._set_ext_hint(msg, C_GREEN)
-            self._log(msg)
-        else:
-            err = res.get("error", "Could not open browser.")
-            self._set_ext_hint(err, C_RED)
-            self._log(f"Extension setup error: {err}")
+        bname = browser.get("name", "Browser")
+        self._set_ext_hint(f"Installing Temperance Logger into {bname} (approve system prompt if asked)…", C_GOLD)
+        self._log(f"Installing Temperance Logger directly into {bname}…")
+
+        def _worker() -> None:
+            res = extension_installer.install_extension_for_browser(browser)
+
+            def _done() -> None:
+                if res.get("ok"):
+                    path_to_copy = res.get("path", "")
+                    if path_to_copy:
+                        try:
+                            self.root.clipboard_clear()
+                            self.root.clipboard_append(path_to_copy)
+                        except Exception:
+                            pass
+                    msg = res.get("message", f"Installed into {bname}.")
+                    self._set_ext_hint(msg, C_GREEN)
+                    self._log(msg)
+                    self._refresh_status()
+                else:
+                    err = res.get("error", "Extension install failed.")
+                    self._set_ext_hint(err, C_RED)
+                    self._log(f"Extension setup error ({bname}): {err}")
+
+            self.root.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _open_ext_folder(self, family: str) -> None:
         ok, info = extension_installer.open_extension_folder(family)
