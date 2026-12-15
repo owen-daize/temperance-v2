@@ -52,6 +52,12 @@ object AndroidAuditScanner {
         "duckduckgo", "vault", "applock", "parallel", "dualspace", "clone",
     )
 
+    private val SYSTEM_VPN_FALSE_POSITIVES = setOf(
+        "com.android.vpndialogs",
+        "com.android.proxyhandler",
+        "com.google.android.apps.work.clouddpc",
+    )
+
     private val BROWSER_PACKAGES = setOf(
         "com.android.chrome", "org.mozilla.firefox", "com.brave.browser",
         "com.microsoft.emmx", "com.opera.browser", "com.opera.mini.native",
@@ -103,7 +109,9 @@ object AndroidAuditScanner {
 
         val browsersFound = BROWSER_PACKAGES.filter { it in installedSet }.sorted()
         val vpnOrVaultApps = installed.filter { pkg ->
-            VPN_AND_PRIVACY_KEYWORDS.any { kw -> pkg.lowercase().contains(kw) }
+            pkg !in SYSTEM_VPN_FALSE_POSITIVES &&
+                !pkg.startsWith("com.android.") &&
+                VPN_AND_PRIVACY_KEYWORDS.any { kw -> pkg.lowercase().contains(kw) }
         }.sorted().take(30)
 
         return mapOf(
