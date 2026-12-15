@@ -18,8 +18,12 @@ const FAQS = [
     a: "No! Temperance works immediately out of the box using Managed Gemini AI by default. If you are a power user who wants to run on your own API key (Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, or local Ollama/vLLM), you can optionally switch to BYOK under Advanced Customization in AI Policy & Memory.",
   },
   {
-    q: "Can the AI tell the difference between medical/hygiene searches, news, movies, and explicit content?",
-    a: "Yes — that is the core design goal. Because the daily review sees full context (searches, domains, dwell times, and surrounding sessions), even Strict mode allows clinical health or intimate hygiene lookups. Moderate allows legitimate news/court reports and mainstream media with mild innuendo while always flagging explicit nudity. You can inspect a side-by-side sample daily log on the Home page or in AI Policy & Memory.",
+    q: "Can the AI tell the difference between medical/hygiene searches, news, cleanup actions, scroll-past, and explicit content?",
+    a: "Yes — that is the core design goal. Because the daily review sees full context (searches, domains, dwell times, and surrounding sessions), even Strict mode allows clinical health or intimate hygiene lookups, and Moderate allows legitimate news/court reports and mild movie innuendo while always flagging explicit nudity. The AI also considers what you are doing — distinguishing healthy recovery actions (like deleting old files or cancelling a subscription) and fleeting 1–5 second social feed scroll-pasts from clicking, searching, or lingering on explicit content.",
+  },
+  {
+    q: "What happens if Wi-Fi is off, and how long are raw logs and reports stored?",
+    a: "Logging continues uninterrupted while offline. Desktop stores pending events in local SQLite and Android persists up to 5,000 deduplicated events on disk (surviving reboots). The moment connectivity returns, devices flush their backlog and delete uploaded rows locally; the next daily review automatically sweeps in delayed offline events from up to 14 days back. On the server, raw events are AES-256-GCM encrypted and purged within 24–48 hours after review, while your distilled daily reports stay viewable in Recent Days on your Dashboard.",
   },
   {
     q: "Can I monitor habits other than adult content (like gambling or doomscrolling)?",

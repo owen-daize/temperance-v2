@@ -120,6 +120,20 @@ export async function GET(req: Request) {
     }
   }
 
+  // Enforce global raw-log retention policy:
+  // - Purge reviewed raw events older than 48 hours
+  // - Purge orphaned unreviewed raw events older than 14 days
+  const reviewedCutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  const unreviewedCutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+  await execute(
+    "DELETE FROM activity_events WHERE reviewed_report_id IS NOT NULL AND timestamp < ?",
+    [reviewedCutoff]
+  ).catch(() => {});
+  await execute(
+    "DELETE FROM activity_events WHERE reviewed_report_id IS NULL AND timestamp < ?",
+    [unreviewedCutoff]
+  ).catch(() => {});
+
   return NextResponse.json({
     ok: true,
     mode: hourlyMode ? "hourly_timezone" : "daily_fallback",

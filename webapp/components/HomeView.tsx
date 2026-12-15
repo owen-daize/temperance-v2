@@ -212,10 +212,10 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
             num="02"
             title="One High-Reasoning Daily Review"
             items={[
-              "Reviews the full day in context — knowing the difference between a hygiene lookup, a news report, mild movie innuendo, and explicit content",
+              "Reviews the full day in context — distinguishing hygiene lookups, news, brief feed scroll-past, cleanup/unsubscribing, and explicit intent",
               "Optional categories beyond adult content: gambling, substances, compulsive shopping, doomscrolling, and custom watch-outs",
               "Three distinct buckets: High-Confidence Flags, Worth Discussing, and Integrity / Potential Circumvention",
-              "Raw daily logs are auto-purged after 48 hours — only the distilled report is kept",
+              "Offline-safe buffering (up to 14-day catch-up); raw logs auto-purge 24–48h after review while daily reports stay in Recent Days",
             ]}
           />
           <PillarCard
@@ -254,7 +254,7 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 16 }}>
             {[
               { title: "Zero Screenshots Uploaded", body: "In-app OCR runs strictly in memory on your device; only short text snippets are synced." },
-              { title: "Encrypted & Auto-Purged", body: "Activity records are AES-256-GCM encrypted at rest and automatically purged after 48 hours." },
+              { title: "Encrypted, Scrubbed & Purged", body: "PII is scrubbed before AI review; raw logs are AES-256-GCM encrypted and purged 24–48h after review." },
               { title: "Zero-Content Admin Ops", body: "Administrators only see pipeline health — never your browsing history, reports, or notes." },
               { title: "100% Open-Source (MIT)", body: "Inspect the desktop, extension, Android, and webapp code on GitHub or deploy your own." },
             ].map((t) => (

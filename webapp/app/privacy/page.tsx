@@ -37,18 +37,30 @@ export default async function PrivacyPage() {
           in memory; the raw frame is discarded immediately after extracting short text.
         </Section>
 
-        <Section title="3. Encryption & Automatic 48-Hour Raw Log Purge">
-          Activity titles, URLs, snippets, metadata, and any optional BYOK API keys are encrypted at
-          rest using <strong>AES-256-GCM</strong>. Raw daily activity events are automatically purged
-          within <strong>48 hours</strong> by our scheduled cleanup job — only your distilled daily
-          summary reports, partner notes, and AI memory rules remain visible in your dashboard.
+        <Section title="3. Offline Buffering, PII Redaction &amp; Automatic Raw Log Purge">
+          While a device is offline (Wi-Fi or cellular off), Temperance buffers activity locally
+          (SQLite on desktop; up to 5,000 deduplicated events on Android) and deletes local records
+          immediately once uploaded. When connectivity returns, delayed offline events from up to{" "}
+          <strong>14 days</strong> back are automatically swept into your next daily review.
+          <br />
+          <br />
+          Before logs ever reach an AI provider, Temperance runs automatic{" "}
+          <strong>on-device &amp; server-side PII scrubbing</strong> (redacting emails, phone
+          numbers, payment cards, SSNs, street addresses, API tokens, and any custom personal terms
+          you configure). Stored titles, URLs, snippets, metadata, and optional BYOK API keys are
+          encrypted at rest with <strong>AES-256-GCM</strong>. Raw activity events are automatically
+          purged within <strong>24&ndash;48 hours after review</strong> (and any orphaned unreviewed
+          events after 14 days) &mdash; only your distilled daily summary reports (viewable in{" "}
+          <strong>Recent Days</strong>), partner notes, and AI memory rules remain stored.
         </Section>
 
-        <Section title="4. AI Processing">
-          Once per day (or when you click Run Review Now), a compact text digest of your day&apos;s
-          events is sent to your chosen AI provider — Managed Gemini by default, or the BYOK provider
-          you explicitly configure — solely to generate your structured daily report. We do not sell,
-          rent, or share your data with advertisers or data brokers.
+        <Section title="4. AI Processing &amp; Contextual Nuance">
+          Once per day (or when you click Run Review Now), a compact PII-redacted text digest of
+          your activity is sent to your chosen AI provider — Managed Gemini by default, or the BYOK
+          provider you explicitly configure — solely to generate your structured daily report. The
+          reviewer weighs dwell time, clicks, searches, and user intent (distinguishing brief social
+          scroll-past or healthy cleanup/unsubscription actions from intentional engagement). We do
+          not sell, rent, or share your data with advertisers or data brokers.
         </Section>
 
         <Section title="5. Who Can See Your Data">
