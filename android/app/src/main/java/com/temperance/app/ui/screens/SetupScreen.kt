@@ -141,6 +141,7 @@ fun SetupScreen(
     // Pre-link / local Readiness Audit state
     var auditRunning by remember { mutableStateOf(false) }
     var setupAuditReport by remember { mutableStateOf<AndroidAuditScanner.LocalAuditReport?>(null) }
+    var showSetupAuditDialog by remember { mutableStateOf(false) }
 
     // Permissions state
     val accessibilityGranted = remember(refresh) { isAccessibilityEnabled(context) }
@@ -631,6 +632,7 @@ fun SetupScreen(
                         } else {
                             setupAuditReport = localReport
                         }
+                        showSetupAuditDialog = true
                         auditRunning = false
                     }
                 },
@@ -775,6 +777,16 @@ fun SetupScreen(
                 }
             },
         )
+    }
+
+    if (showSetupAuditDialog) {
+        setupAuditReport?.let { report ->
+            ReadinessAuditDialog(
+                report = report,
+                linked = linked,
+                onDismiss = { showSetupAuditDialog = false },
+            )
+        }
     }
 }
 

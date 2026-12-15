@@ -1414,10 +1414,145 @@ class TemperanceV2App:
                         self._log("Local pre-link audit complete — sign in anytime to sync AI recommendations to your Web Dashboard.")
                 else:
                     self._log("Full interactive checklist saved to your Web Dashboard.")
+                self._show_audit_modal(res)
 
             self.root.after(0, _done)
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _show_audit_modal(self, res: dict[str, Any]) -> None:
+        audit = res.get("audit") or {}
+        readiness = str(audit.get("overall_readiness", "ready")).lower()
+        summary = str(audit.get("summary", ""))
+        findings = audit.get("findings") or []
+        local_only = bool(res.get("local_only"))
+
+        modal = DarkModal(self.root, "Device Readiness Audit", width=540)
+        b = modal.body
+
+        hdr = tk.Frame(b, bg=C_BG)
+        hdr.pack(fill="x")
+        tk.Label(
+            hdr,
+            text="Device Readiness Audit",
+            bg=C_BG,
+            fg=C_TEXT,
+            font=(FONT_FAMILY, 13, "bold"),
+        ).pack(side="left")
+
+        if readiness in ("ready", "strong"):
+            pill_txt, pill_fg, pill_bg = "READY", C_GREEN, C_GREEN_BG
+        elif readiness == "moderate":
+            pill_txt, pill_fg, pill_bg = "REVIEW", C_AMBER, C_AMBER_BG
+        else:
+            pill_txt, pill_fg, pill_bg = "ATTENTION", C_RED, C_RED_BG
+
+        tk.Label(
+            hdr,
+            text=f"  {pill_txt}  ",
+            bg=pill_bg,
+            fg=pill_fg,
+            font=(FONT_FAMILY, 8, "bold"),
+            pady=3,
+        ).pack(side="right")
+
+        tk.Label(
+            b,
+            text=summary or "Read-only scan complete.",
+            bg=C_BG,
+            fg=C_TEXT_MUTED,
+            font=(FONT_FAMILY, 9),
+            wraplength=490,
+            justify="left",
+        ).pack(anchor="w", pady=(8, 12))
+
+        list_frame = tk.Frame(b, bg=C_BG)
+        list_frame.pack(fill="both", expand=True)
+
+        if not findings:
+            card = tk.Frame(list_frame, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+            card.pack(fill="x", pady=(0, 8))
+            tk.Label(
+                card,
+                text="No circumvention risks detected on this computer.",
+                bg=C_CARD,
+                fg=C_GREEN,
+                font=(FONT_FAMILY, 9, "bold"),
+                padx=12,
+                pady=10,
+            ).pack(anchor="w")
+        else:
+            for f in findings[:8]:
+                sev = str(f.get("severity", "low")).lower()
+                if sev == "high":
+                    s_fg, s_bg = C_RED, C_RED_BG
+                elif sev == "medium":
+                    s_fg, s_bg = C_AMBER, C_AMBER_BG
+                else:
+                    s_fg, s_bg = C_GREEN, C_GREEN_BG
+
+                card = tk.Frame(list_frame, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
+                card.pack(fill="x", pady=(0, 8))
+                top_r = tk.Frame(card, bg=C_CARD)
+                top_r.pack(fill="x", padx=12, pady=(8, 3))
+                tk.Label(
+                    top_r,
+                    text=f" {sev.upper()} ",
+                    bg=s_bg,
+                    fg=s_fg,
+                    font=(FONT_FAMILY, 7, "bold"),
+                    pady=1,
+                ).pack(side="left", padx=(0, 8))
+                tk.Label(
+                    top_r,
+                    text=str(f.get("title", "")),
+                    bg=C_CARD,
+                    fg=C_TEXT,
+                    font=(FONT_FAMILY, 9, "bold"),
+                    wraplength=400,
+                    justify="left",
+                ).pack(side="left", anchor="w")
+
+                rec = str(f.get("recommendation", "")).strip()
+                if rec:
+                    tk.Label(
+                        card,
+                        text=rec,
+                        bg=C_CARD,
+                        fg=C_TEXT_MUTED,
+                        font=(FONT_FAMILY, 8),
+                        wraplength=465,
+                        justify="left",
+                    ).pack(anchor="w", padx=12, pady=(0, 8))
+
+        note = (
+            "Offline pre-link scan — sign in anytime to also save AI recommendations to your Web Dashboard."
+            if local_only
+            else "Synced to your Web Dashboard for full AI review."
+        )
+        tk.Label(
+            b,
+            text=note,
+            bg=C_BG,
+            fg=C_GREEN if not local_only else C_TEXT_DIM,
+            font=(FONT_FAMILY, 8),
+            wraplength=490,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 12))
+
+        btn_r = tk.Frame(b, bg=C_BG)
+        btn_r.pack(fill="x")
+        RoundedButton(
+            btn_r,
+            "Done",
+            modal.destroy,
+            bg=C_GOLD,
+            hover_bg=C_GOLD_HOVER,
+            fg="#111827",
+            parent_bg=C_BG,
+            width=96,
+            height=34,
+        ).pack(side="right")
 
     def _toggle_logging(self) -> None:
         stopped = logger_daemon.is_logging_stopped_by_user()

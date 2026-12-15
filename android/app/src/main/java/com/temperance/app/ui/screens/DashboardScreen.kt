@@ -88,6 +88,7 @@ fun DashboardScreen(
     var showStopDialog by remember { mutableStateOf(false) }
     var stopReason by remember { mutableStateOf("") }
     var auditReport by remember { mutableStateOf<AndroidAuditScanner.LocalAuditReport?>(null) }
+    var showAuditDialog by remember { mutableStateOf(false) }
 
     val a11yConnected = TemperanceAccessibilityService.current != null
     val linked = !app.config.webSyncToken.isNullOrBlank()
@@ -230,6 +231,7 @@ fun DashboardScreen(
                                 auditReport = localReport
                                 statusMessage = "Local readiness audit complete — sign in anytime to also sync AI recommendations."
                             }
+                            showAuditDialog = true
                             busy = false
                         }
                     },
@@ -342,6 +344,126 @@ fun DashboardScreen(
             },
         )
     }
+
+    if (showAuditDialog) {
+        auditReport?.let { report ->
+            ReadinessAuditDialog(
+                report = report,
+                linked = linked,
+                onDismiss = { showAuditDialog = false },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ReadinessAuditDialog(
+    report: AndroidAuditScanner.LocalAuditReport,
+    linked: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val badgeColor = when (report.overallReadiness) {
+        "ready" -> Green
+        "moderate" -> Amber
+        else -> Red
+    }
+    val badgeLabel = when (report.overallReadiness) {
+        "ready" -> "READY"
+        "moderate" -> "REVIEW"
+        else -> "ATTENTION"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Device Readiness", style = MaterialTheme.typography.titleLarge)
+                Text(badgeLabel, color = badgeColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    report.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (report.findings.isEmpty()) {
+                    Text(
+                        "No circumvention risks or missing core permissions detected on this phone.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Green,
+                    )
+                } else {
+                    report.findings.forEach { finding ->
+                        val (sevColor, sevBg) = when (finding.severity) {
+                            "high" -> Red to RedBg
+                            "medium" -> Amber to AmberBg
+                            else -> Green to GreenBg
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Navy900, RoundedCornerShape(10.dp))
+                                .border(1.dp, Navy600, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier
+                                        .background(sevBg, RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        finding.severity.uppercase(),
+                                        color = sevColor,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    finding.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                finding.recommendation,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    when {
+                        report.syncedToCloud -> "Synced to your Web Dashboard for full AI review."
+                        linked -> "Local scan complete."
+                        else -> "Offline pre-link scan — sign in anytime to also save AI recommendations to your Web Dashboard."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (report.syncedToCloud) Green else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy900),
+                onClick = onDismiss,
+            ) {
+                Text("Done", fontWeight = FontWeight.Bold)
+            }
+        },
+    )
 }
 
 @Composable
