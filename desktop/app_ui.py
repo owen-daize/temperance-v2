@@ -367,18 +367,35 @@ class DarkModal(tk.Toplevel):
         self.configure(bg=C_BG)
         self.resizable(False, False)
         self.transient(parent)
-        self.grab_set()
 
         self.body = tk.Frame(self, bg=C_BG, padx=24, pady=22)
         self.body.pack(fill="both", expand=True)
-        self.after(15, lambda: self._center(parent, width))
+        self.after(20, lambda: self._center_and_grab(parent, width))
 
-    def _center(self, parent: tk.Tk, width: int) -> None:
+    def _center_and_grab(self, parent: tk.Tk, width: int) -> None:
+        if not self.winfo_exists():
+            return
         self.update_idletasks()
         h = max(self.winfo_reqheight(), 200)
         px = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
         py = parent.winfo_rooty() + (parent.winfo_height() - h) // 2
         self.geometry(f"{width}x{h}+{max(40, px)}+{max(40, py)}")
+        self.deiconify()
+        self.lift()
+        self._safe_grab()
+
+    def _safe_grab(self, retries: int = 4) -> None:
+        if not self.winfo_exists():
+            return
+        try:
+            if self.winfo_viewable():
+                self.grab_set()
+                self.focus_set()
+            elif retries > 0:
+                self.after(40, lambda: self._safe_grab(retries - 1))
+        except tk.TclError:
+            if retries > 0:
+                self.after(40, lambda: self._safe_grab(retries - 1))
 
 
 def _list_running_user_apps() -> list[str]:
@@ -1378,6 +1395,8 @@ class TemperanceV2App:
         submit_btn = RoundedButton(btn_row, "Link Device", _submit, bg=C_GOLD, hover_bg=C_GOLD_HOVER, fg=C_BG, parent_bg=C_BG, width=124, height=36)
         submit_btn.pack(side="right")
         RoundedButton(btn_row, "Cancel", modal.destroy, bg=C_BTN_SEC, hover_bg=C_BTN_SEC_HOVER, fg=C_TEXT, border=C_BORDER, parent_bg=C_BG, width=96, height=36).pack(side="right", padx=(0, 8))
+        modal.bind("<Return>", lambda _e: _submit())
+        modal.after(60, lambda: email_e.focus_set() if email_e.winfo_exists() else None)
         email_e.focus_set()
 
     def _sync_now(self) -> None:
