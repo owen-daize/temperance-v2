@@ -5,6 +5,7 @@ export const dynamic = "force-dynamic";
 
 const REPO_URL = "https://github.com/owen-daize/temperance-v2";
 const ZIP_URL = "https://github.com/owen-daize/temperance-v2/archive/refs/heads/main.zip";
+const APK_URL = "https://github.com/owen-daize/temperance-v2/releases/latest/download/temperance-v2.apk";
 
 export default async function DownloadPage() {
   const user = await getCurrentUser();
@@ -24,11 +25,14 @@ export default async function DownloadPage() {
             Readiness Audit.
           </p>
           <div style={{ marginTop: 20, display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-            <a href={ZIP_URL} style={goldBtn}>
-              &#11015; Download Full v2 Package (.zip)
+            <a href={APK_URL} style={goldBtn}>
+              &#11015; Download Android APK (v2.0.0)
+            </a>
+            <a href={ZIP_URL} style={outlineBtn}>
+              &#11015; Desktop Package (.zip)
             </a>
             <a href={REPO_URL} target="_blank" rel="noreferrer" style={outlineBtn}>
-              View Open-Source Repo on GitHub
+              GitHub Repo
             </a>
           </div>
         </div>
@@ -97,14 +101,15 @@ sudo bash desktop/install_linux.sh`}
           </p>
           <ul style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 0 }}>
             <li>
-              <strong>Chrome / Brave / Edge / Vivaldi / Opera:</strong> Open{" "}
-              <code>chrome://extensions</code> &rarr; enable <em>Developer mode</em> &rarr;{" "}
-              <strong>Load unpacked</strong> &rarr; select <code>extension-chromium/</code>.
+              <strong>1-Click Install (Recommended):</strong> Open the{" "}
+              <strong>Temperance v2</strong> desktop app and click <strong>+ Chrome</strong>,{" "}
+              <strong>+ Brave</strong>, or <strong>+ Firefox</strong> — it packs a signed local
+              CRX3/XPI and installs the browser policy automatically with zero manual steps.
             </li>
             <li>
-              <strong>Firefox:</strong> Open <code>about:debugging#/runtime/this-firefox</code>{" "}
-              &rarr; <strong>Load Temporary Add-on</strong> &rarr; select{" "}
-              <code>extension-firefox/manifest.json</code>.
+              <strong>Manual Fallback (Chromium):</strong> Open <code>chrome://extensions</code>{" "}
+              &rarr; enable <em>Developer mode</em> &rarr; <strong>Load unpacked</strong> &rarr;
+              select <code>extension-chromium/</code>.
             </li>
           </ul>
         </section>
@@ -112,21 +117,44 @@ sudo bash desktop/install_linux.sh`}
         {/* Android */}
         <section style={cardStyle}>
           <div style={cardHeader}>
-            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Android (8.0+ / OCR on 11+)</h2>
-            <span style={badgeOk}>Source Ready</span>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Android (8.0+ / On-Device OCR on 11+)</h2>
+            <span style={badgeOk}>v2.0.0 APK Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Uses Android&apos;s Accessibility Service + on-device ML Kit OCR (sees inside every
-            browser, Netflix, social feeds, and apps with zero uploaded screenshots), plus Device
-            Admin uninstall protection and the mobile Readiness Audit scanner.
+            Uses Android&apos;s Accessibility Service + offline on-device ML Kit OCR (sees inside
+            browsers, streaming apps, and feeds with zero uploaded screenshots), persistent offline
+            queuing, dwell-time tracking, A&ndash;Z Exempt Apps, Device Admin uninstall protection,
+            and built-in OTA updates.
           </p>
-          <pre style={codeBlock}>
-{`cd temperance-v2/android
-./gradlew :app:assembleDebug`}
-          </pre>
-          <p style={{ fontSize: "0.9em", color: "var(--text-muted)", marginBottom: 0 }}>
-            Install the built APK on your phone, open the <strong>Setup</strong> tab to grant
-            Accessibility + Device Admin + Battery Exemption, and sign in to link it.
+          <div style={{ margin: "16px 0" }}>
+            <a href={APK_URL} style={goldBtn}>
+              &#11015; Download Temperance Android APK (v2.0.0)
+            </a>
+          </div>
+          <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 12 }}>
+            <li>Download and tap <code>temperance-v2.apk</code> on your Android phone to install.</li>
+            <li>
+              Open <strong>Temperance &rarr; Setup</strong>, sign in or create an account, then tap{" "}
+              <strong>Enable Accessibility</strong> and tap Temperance once (triggers Android&apos;s{" "}
+              <em>Restricted setting</em> dialog &rarr; tap OK).
+            </li>
+            <li>
+              Return to Setup, tap <strong>Open App Info</strong> &rarr; tap the top-right{" "}
+              <strong>&#8942; menu</strong> &rarr; <strong>Allow restricted settings</strong>, then
+              go back to Accessibility and turn Temperance on.
+            </li>
+            <li>
+              Grant <strong>Usage Access</strong>, <strong>Unrestricted Battery</strong>, and
+              optional <strong>Uninstall Protection</strong>.
+            </li>
+          </ol>
+          <p style={{ fontSize: "0.86em", color: "var(--text-muted)", marginBottom: 0 }}>
+            Prefer building from source? Run <code>cd android &amp;&amp; ./gradlew :app:assembleDebug</code>{" "}
+            from the{" "}
+            <a href={REPO_URL} target="_blank" rel="noreferrer" style={{ color: "var(--gold)" }}>
+              open-source GitHub repo
+            </a>
+            .
           </p>
         </section>
       </main>
