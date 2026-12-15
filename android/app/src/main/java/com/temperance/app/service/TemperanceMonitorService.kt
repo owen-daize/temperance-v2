@@ -48,7 +48,7 @@ class TemperanceMonitorService : LifecycleService() {
         webSync = WebSyncClient(config)
         logger = DailyActivityLogger(webSync)
         currentLogger = logger
-        appUpdater = AppUpdater(applicationContext, "temperance") { config.webSyncToken }
+        appUpdater = AppUpdater(applicationContext, "temperance", apiToken = { config.webSyncToken })
 
         startForegroundNotification()
         startPassiveLoggingPipeline()

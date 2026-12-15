@@ -386,8 +386,8 @@ private fun UpdateCheckRow(app: TemperanceApplication) {
             status = "Checking..."
             scope.launch(Dispatchers.IO) {
                 val updater = com.temperance.shared.update.AppUpdater(
-                    context, "temperance"
-                ) { app.config.webSyncToken }
+                    context, "temperance", apiToken = { app.config.webSyncToken }
+                )
                 val found = updater.checkAndUpdate()
                 withContext(Dispatchers.Main) {
                     status = if (found) "Update found — check notifications"

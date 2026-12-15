@@ -51,7 +51,7 @@ object PiiScrubber {
         if (raw.isNullOrBlank()) return raw
         if (!enabled && personalTerms.isEmpty()) return raw
 
-        var out = raw
+        var out: String = raw
         if (enabled) {
             out = SECRET_RE.replace(out, "[SECRET]")
             out = BEARER_RE.replace(out, "Bearer [SECRET]")

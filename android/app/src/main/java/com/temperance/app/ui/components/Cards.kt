@@ -260,7 +260,7 @@ private fun Badge(b: SectionBadge) {
 }
 
 @Composable
-fun FieldRow(label: String, value: String, valueColor: Color = MaterialTheme.colorScheme.onSurface) {
+fun FieldRow(label: String, value: String, valueColor: Color? = null) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -276,7 +276,7 @@ fun FieldRow(label: String, value: String, valueColor: Color = MaterialTheme.col
             value,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
-            color = valueColor,
+            color = valueColor ?: MaterialTheme.colorScheme.onSurface,
         )
     }
 }
