@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -93,6 +95,9 @@ fun SetupScreen(
     val usageGranted = remember(refresh) { hasUsageStatsAccess(context) }
     val batteryUnrestricted = remember(refresh) { isIgnoringBatteryOptimizations(context) }
     val deviceAdminActive = remember(refresh) { isDeviceAdminActive(context) }
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { refresh++ }
 
     Column(
         Modifier
@@ -190,8 +195,10 @@ fun SetupScreen(
         // Restricted settings note (Android 13+ sideloaded APKs)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !accessibilityGranted) {
             Section(
-                title = "Android 13+ Restricted Settings",
-                description = "For sideloaded APKs, open App Info → tap the ⋮ menu (top right) → \"Allow restricted settings\" before enabling Accessibility.",
+                title = "Restricted Settings (Sideloaded APK)",
+                description = "1) Tap Enable Accessibility below and tap Temperance once — Android will show a \"Restricted setting\" popup (tap OK).\n" +
+                    "2) Come back here and tap Open App Info → tap the ⋮ menu (top right) → \"Allow restricted settings\".\n" +
+                    "3) Return to Accessibility and turn Temperance on.",
                 badge = SectionBadge("TIP", BadgeKind.Info),
             ) {
                 OutlinedButton(
@@ -281,8 +288,12 @@ fun SetupScreen(
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, Navy600),
                 onClick = {
-                    if (deviceAdminActive) onOpenDeviceAdminSettings() else requestDeviceAdmin(context)
-                    refresh++
+                    if (deviceAdminActive) {
+                        onOpenDeviceAdminSettings()
+                        refresh++
+                    } else {
+                        deviceAdminLauncher.launch(buildDeviceAdminIntent(context))
+                    }
                 },
             ) {
                 Text(if (deviceAdminActive) "Review Device Admin" else "Enable Uninstall Protection")
@@ -350,8 +361,8 @@ internal fun isDeviceAdminActive(context: Context): Boolean {
     return dpm.isAdminActive(TemperanceDeviceAdminReceiver.component(context))
 }
 
-private fun requestDeviceAdmin(context: Context) {
-    val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+private fun buildDeviceAdminIntent(context: Context): Intent =
+    Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
         putExtra(
             DevicePolicyManager.EXTRA_DEVICE_ADMIN,
             TemperanceDeviceAdminReceiver.component(context),
@@ -360,7 +371,4 @@ private fun requestDeviceAdmin(context: Context) {
             DevicePolicyManager.EXTRA_ADD_EXPLANATION,
             "Helps prevent impulsive uninstallation of Temperance.",
         )
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK
     }
-    context.startActivity(intent)
-}

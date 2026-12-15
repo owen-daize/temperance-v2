@@ -441,7 +441,6 @@ private fun requestDeviceAdminFromSettings(context: android.content.Context) {
             android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
             "Enabling uninstall protection prevents Temperance from being removed."
         )
-        flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
     }
     context.startActivity(intent)
 }
