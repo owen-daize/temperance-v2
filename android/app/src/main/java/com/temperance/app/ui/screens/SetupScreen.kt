@@ -75,6 +75,7 @@ import com.temperance.app.ui.theme.Navy700
 import com.temperance.app.ui.theme.Navy800
 import com.temperance.app.ui.theme.Navy900
 import com.temperance.app.ui.theme.Red
+import com.temperance.app.v2.AndroidAuditScanner
 import com.temperance.shared.update.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -136,6 +137,10 @@ fun SetupScreen(
     var updateIsError by remember { mutableStateOf(false) }
     var downloadedApk by remember { mutableStateOf<File?>(null) }
     var needsInstallPerm by remember { mutableStateOf(false) }
+
+    // Pre-link / local Readiness Audit state
+    var auditRunning by remember { mutableStateOf(false) }
+    var setupAuditReport by remember { mutableStateOf<AndroidAuditScanner.LocalAuditReport?>(null) }
 
     // Permissions state
     val accessibilityGranted = remember(refresh) { isAccessibilityEnabled(context) }
@@ -602,6 +607,40 @@ fun SetupScreen(
             ) {
                 Text(if (deviceAdminActive) "Review Device Admin" else "Enable Uninstall Protection")
             }
+        }
+
+        // Pre-link Device Readiness Audit (works before OR after signing in)
+        Section(
+            title = "Device Readiness Audit",
+            description = "Run a read-only check for circumvention risks (root, extra profiles, privacy browsers, VPNs, missing permissions). Works even before linking an account.",
+            badge = SectionBadge("LOCAL + AI", BadgeKind.Info),
+        ) {
+            OutlinedButton(
+                enabled = !auditRunning,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, Navy600),
+                onClick = {
+                    auditRunning = true
+                    scope.launch {
+                        val (inv, localReport) = withContext(Dispatchers.IO) {
+                            AndroidAuditScanner.runLocalAudit(context)
+                        }
+                        if (linked) {
+                            val (ok, _) = webSync.uploadOnboardingAudit(inv)
+                            setupAuditReport = localReport.copy(syncedToCloud = ok)
+                        } else {
+                            setupAuditReport = localReport
+                        }
+                        auditRunning = false
+                    }
+                },
+            ) {
+                Text(if (auditRunning) "Scanning Phone..." else "Run Readiness Audit")
+            }
+        }
+
+        setupAuditReport?.let { report ->
+            ReadinessAuditReportCard(report = report, linked = linked)
         }
 
         // Step 6: App Updates (GitHub Releases + Self-Hosted fallback)

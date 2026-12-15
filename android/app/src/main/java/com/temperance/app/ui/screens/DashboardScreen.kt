@@ -4,7 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,11 +34,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.WebSyncClient
 import com.temperance.app.service.TemperanceAccessibilityService
@@ -45,14 +51,20 @@ import com.temperance.app.ui.components.KpiTile
 import com.temperance.app.ui.components.Section
 import com.temperance.app.ui.components.SectionBadge
 import com.temperance.app.ui.theme.Amber
+import com.temperance.app.ui.theme.AmberBg
 import com.temperance.app.ui.theme.Gold
 import com.temperance.app.ui.theme.Green
+import com.temperance.app.ui.theme.GreenBg
 import com.temperance.app.ui.theme.Navy600
+import com.temperance.app.ui.theme.Navy700
 import com.temperance.app.ui.theme.Navy900
 import com.temperance.app.ui.theme.Red
+import com.temperance.app.ui.theme.RedBg
 import com.temperance.app.ui.theme.RedBtn
 import com.temperance.app.v2.AndroidAuditScanner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +87,7 @@ fun DashboardScreen(
     var busy by remember { mutableStateOf(false) }
     var showStopDialog by remember { mutableStateOf(false) }
     var stopReason by remember { mutableStateOf("") }
+    var auditReport by remember { mutableStateOf<AndroidAuditScanner.LocalAuditReport?>(null) }
 
     val a11yConnected = TemperanceAccessibilityService.current != null
     val linked = !app.config.webSyncToken.isNullOrBlank()
@@ -202,12 +215,20 @@ fun DashboardScreen(
                         busy = true
                         statusMessage = "Running read-only device readiness scan…"
                         scope.launch {
-                            val inv = AndroidAuditScanner.collectInventory(context)
-                            val (ok, msg) = webSync.uploadOnboardingAudit(inv)
-                            statusMessage = if (ok) {
-                                "Readiness audit complete! View your checklist on the Web Dashboard."
+                            val (inv, localReport) = withContext(Dispatchers.IO) {
+                                AndroidAuditScanner.runLocalAudit(context)
+                            }
+                            if (linked) {
+                                val (ok, _) = webSync.uploadOnboardingAudit(inv)
+                                auditReport = localReport.copy(syncedToCloud = ok)
+                                statusMessage = if (ok) {
+                                    "Readiness audit complete and synced to your Web Dashboard."
+                                } else {
+                                    "Local readiness audit complete (cloud sync skipped)."
+                                }
                             } else {
-                                "Audit failed: $msg"
+                                auditReport = localReport
+                                statusMessage = "Local readiness audit complete — sign in anytime to also sync AI recommendations."
                             }
                             busy = false
                         }
@@ -226,6 +247,10 @@ fun DashboardScreen(
                     color = Gold,
                 )
             }
+        }
+
+        auditReport?.let { report ->
+            ReadinessAuditReportCard(report = report, linked = linked)
         }
 
         // Prominent Voluntary Accountability Control Card
@@ -315,6 +340,86 @@ fun DashboardScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+}
+
+@Composable
+internal fun ReadinessAuditReportCard(
+    report: AndroidAuditScanner.LocalAuditReport,
+    linked: Boolean,
+) {
+    val badge = when (report.overallReadiness) {
+        "ready" -> SectionBadge("READY", BadgeKind.Active)
+        "moderate" -> SectionBadge("REVIEW", BadgeKind.Warn)
+        else -> SectionBadge("ATTENTION", BadgeKind.Danger)
+    }
+    Section(
+        title = "Device Readiness Audit",
+        description = report.summary,
+        badge = badge,
+    ) {
+        if (report.findings.isEmpty()) {
+            Text(
+                "No circumvention risks or missing core permissions detected on this phone.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Green,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                report.findings.forEach { finding ->
+                    val (sevColor, sevBg) = when (finding.severity) {
+                        "high" -> Red to RedBg
+                        "medium" -> Amber to AmberBg
+                        else -> Green to GreenBg
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Navy900, RoundedCornerShape(10.dp))
+                            .border(1.dp, Navy600, RoundedCornerShape(10.dp))
+                            .padding(11.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .background(sevBg, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    finding.severity.uppercase(),
+                                    color = sevColor,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                finding.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            finding.recommendation,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            when {
+                report.syncedToCloud -> "Synced to your Web Dashboard for full AI review."
+                linked -> "Local scan complete."
+                else -> "Offline pre-link scan — sign in anytime to also save & run AI analysis on your Web Dashboard."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (report.syncedToCloud) Green else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

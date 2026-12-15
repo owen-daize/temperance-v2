@@ -1401,9 +1401,19 @@ class TemperanceV2App:
                 self._log(
                     f"Audit complete ({audit.get('overall_readiness', 'unknown')}): {audit.get('summary', '')}"
                 )
-                for f in audit.get("findings", [])[:6]:
+                findings = audit.get("findings", [])
+                if not findings:
+                    self._log("  [READY] No circumvention risks detected.")
+                for f in findings[:8]:
                     self._log(f"  [{f.get('severity', '').upper()}] {f.get('title')}: {f.get('recommendation')}")
-                self._log("Full interactive checklist saved to your Web Dashboard.")
+                if res.get("local_only"):
+                    warn = res.get("upload_warning")
+                    if warn:
+                        self._log(f"Displayed local audit (cloud sync skipped: {warn}).")
+                    else:
+                        self._log("Local pre-link audit complete — sign in anytime to sync AI recommendations to your Web Dashboard.")
+                else:
+                    self._log("Full interactive checklist saved to your Web Dashboard.")
 
             self.root.after(0, _done)
 

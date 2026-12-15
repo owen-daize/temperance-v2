@@ -159,15 +159,112 @@ def collect_inventory() -> dict[str, Any]:
     }
 
 
+def evaluate_local_readiness(inventory: dict[str, Any]) -> dict[str, Any]:
+    """
+    Evaluate a collected device inventory locally with zero account or network
+    required. Produces the same schema as `/api/v2/audit` so users can run a
+    readiness audit before linking their account.
+    """
+    findings: list[dict[str, str]] = []
+
+    browsers = inventory.get("installed_browsers") or []
+    high_risk_browsers = [b for b in browsers if b in {"tor-browser", "librewolf", "epiphany", "falkon", "midori"}]
+    if high_risk_browsers:
+        findings.append({
+            "severity": "high",
+            "title": f"Privacy / unlogged browser(s) detected: {', '.join(high_risk_browsers)}",
+            "recommendation": "These browsers do not load the Temperance extension. Uninstall them or review their purpose with your accountability partner.",
+        })
+    elif browsers:
+        findings.append({
+            "severity": "low",
+            "title": f"Browsers installed: {', '.join(browsers)}",
+            "recommendation": "Use the 1-click browser extension buttons in Temperance so page visits and searches are captured cleanly.",
+        })
+
+    vms = inventory.get("virtualization_and_containers") or []
+    if vms:
+        sev = "high" if any(v in vms for v in ("virtualbox", "VBoxManage", "qemu-system-x86_64", "virt-manager", "vmware", "vmplayer", "wsl", "wsl.exe")) else "medium"
+        findings.append({
+            "severity": sev,
+            "title": f"Virtualization / container tools found: {', '.join(vms[:6])}",
+            "recommendation": "Virtual machines can run unmonitored OS sessions. Remove unused VM tools or note work/dev use in your Custom AI Rules with your partner.",
+        })
+
+    vpns = inventory.get("vpn_proxy_torrent_tools") or []
+    if vpns:
+        findings.append({
+            "severity": "medium",
+            "title": f"VPN / proxy / torrent tools detected: {', '.join(vpns[:6])}",
+            "recommendation": "Review with your partner whether these tools are needed for work; add legitimate ones to your Custom AI Rules to avoid repeated flags.",
+        })
+
+    boot_info = inventory.get("boot_and_partitions") or {}
+    efi_entries = boot_info.get("efi_boot_entries") or boot_info.get("boot_entries") or []
+    os_entries = [
+        e for e in efi_entries
+        if not any(skip in e.lower() for skip in ("bootorder", "usb", "pxe", "network", "ipv4", "ipv6", "nvme", "sata", "hdd", "cdrom", "uefi os"))
+        and any(os_kw in e.lower() for os_kw in ("windows", "ubuntu", "fedora", "arch", "debian", "mint", "manjaro", "pop", "kali", "tails", "linux"))
+    ]
+    if len(os_entries) > 1:
+        findings.append({
+            "severity": "high",
+            "title": f"Multiple OS boot entries detected ({len(os_entries)})",
+            "recommendation": "Dual-booting into an unmonitored OS bypasses daily logging. Remove unused OS boot entries or install Temperance on each OS.",
+        })
+
+    wsl_distros = boot_info.get("wsl_distros") or []
+    if wsl_distros:
+        findings.append({
+            "severity": "medium",
+            "title": f"WSL distributions installed: {', '.join(wsl_distros[:5])}",
+            "recommendation": "Confirm with your partner whether WSL is needed for development work.",
+        })
+
+    users = [u for u in (inventory.get("user_accounts") or []) if u.lower() not in ("root", "administrator", "guest", "defaultaccount", "wdagutilityaccount")]
+    if len(users) > 1:
+        findings.append({
+            "severity": "low",
+            "title": f"Multiple OS user accounts ({len(users)}): {', '.join(users[:5])}",
+            "recommendation": "Ensure Temperance is installed for every active user profile or remove unused accounts.",
+        })
+
+    severities = {f["severity"] for f in findings}
+    if "high" in severities:
+        readiness = "needs_attention"
+        summary = f"Found {len(findings)} item(s), including high-priority circumvention surface(s) to review."
+    elif "medium" in severities:
+        readiness = "moderate"
+        summary = f"Found {len(findings)} item(s) worth reviewing with your accountability partner."
+    else:
+        readiness = "ready"
+        summary = "No major circumvention risks detected on this computer."
+
+    return {
+        "overall_readiness": readiness,
+        "summary": summary,
+        "findings": findings,
+    }
+
+
 def run_and_upload_audit() -> dict[str, Any]:
-    """Run the read-only onboarding scan and POST it to `/api/v2/audit`."""
+    """
+    Run the read-only onboarding scan locally (always works, even before linking),
+    and when linked, also POST it to `/api/v2/audit` for AI analysis + Web Dashboard sync.
+    """
     store.init_db()
+    inventory = collect_inventory()
+    local_audit = evaluate_local_readiness(inventory)
     api_url = store.get_setting("web_api_url", "https://temperance-app.vercel.app").rstrip("/")
     api_key = store.get_setting("web_api_key", "")
     if not api_key:
-        return {"ok": False, "error": "Device is not linked yet. Sign in to link this device first."}
+        return {
+            "ok": True,
+            "local_only": True,
+            "audit": local_audit,
+            "inventory": inventory,
+        }
 
-    inventory = collect_inventory()
     plat = "windows" if IS_WINDOWS else "linux"
 
     try:
@@ -179,10 +276,22 @@ def run_and_upload_audit() -> dict[str, Any]:
         )
         data = resp.json()
         if resp.status_code != 200:
-            return {"ok": False, "error": data.get("error", f"HTTP {resp.status_code}")}
-        return {"ok": True, **data}
+            return {
+                "ok": True,
+                "local_only": True,
+                "upload_warning": data.get("error", f"HTTP {resp.status_code}"),
+                "audit": local_audit,
+                "inventory": inventory,
+            }
+        return {"ok": True, "local_only": False, **data}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {
+            "ok": True,
+            "local_only": True,
+            "upload_warning": str(e),
+            "audit": local_audit,
+            "inventory": inventory,
+        }
 
 
 if __name__ == "__main__":
