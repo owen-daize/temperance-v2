@@ -212,6 +212,117 @@ class WebSyncClient(private val config: ConfigRepository) {
         }
     }
 
+    /**
+     * Create a new Temperance account via POST /api/auth/register.
+     * Sends a 6-digit verification code to [email].
+     * Returns Triple(ok, userId, message).
+     */
+    suspend fun registerAccount(
+        email: String,
+        password: String,
+    ): Triple<Boolean, Int?, String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = mapOf(
+                "email" to email.trim(),
+                "password" to password,
+                "role" to "user",
+            )
+            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+            val body = moshi.adapter<Map<String, Any?>>(mapType)
+                .toJson(payload).toRequestBody(JSON)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/auth/register")
+                .post(body)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val respBody = resp.body?.string() ?: ""
+                val map = try {
+                    moshi.adapter(Map::class.java).fromJson(respBody) as? Map<*, *>
+                } catch (_: Exception) { null }
+                if (!resp.isSuccessful) {
+                    val errMsg = map?.get("error") as? String ?: "HTTP ${resp.code}"
+                    return@use Triple(false, null, errMsg)
+                }
+                val userId = (map?.get("userId") as? Number)?.toInt()
+                Triple(true, userId, "Verification code sent to ${email.trim()}")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "registerAccount failed", e)
+            Triple(false, null, "Connection error: ${e.message}")
+        }
+    }
+
+    /**
+     * Verify a newly created account with the 6-digit email code via POST /api/auth/verify.
+     */
+    suspend fun verifyEmail(
+        userId: Int,
+        code: String,
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = mapOf(
+                "userId" to userId,
+                "code" to code.trim(),
+            )
+            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+            val body = moshi.adapter<Map<String, Any?>>(mapType)
+                .toJson(payload).toRequestBody(JSON)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/auth/verify")
+                .post(body)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val respBody = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) {
+                    val errMap = try {
+                        moshi.adapter(Map::class.java).fromJson(respBody) as? Map<*, *>
+                    } catch (_: Exception) { null }
+                    val errMsg = errMap?.get("error") as? String ?: "HTTP ${resp.code}"
+                    return@use Pair(false, errMsg)
+                }
+                Pair(true, "Email verified!")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "verifyEmail failed", e)
+            Pair(false, "Connection error: ${e.message}")
+        }
+    }
+
+    /**
+     * Resend the 6-digit email verification code via PUT /api/auth/verify.
+     */
+    suspend fun resendVerificationCode(userId: Int): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
+            val payload = mapOf("userId" to userId)
+            val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+            val body = moshi.adapter<Map<String, Any?>>(mapType)
+                .toJson(payload).toRequestBody(JSON)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/auth/verify")
+                .put(body)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val respBody = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) {
+                    val errMap = try {
+                        moshi.adapter(Map::class.java).fromJson(respBody) as? Map<*, *>
+                    } catch (_: Exception) { null }
+                    val errMsg = errMap?.get("error") as? String ?: "HTTP ${resp.code}"
+                    return@use Pair(false, errMsg)
+                }
+                Pair(true, "A new verification code was sent.")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "resendVerificationCode failed", e)
+            Pair(false, "Connection error: ${e.message}")
+        }
+    }
+
+    fun unlinkAccount() {
+        config.webSyncToken = null
+        config.partnerEmail = null
+    }
+
     // ── Temperance v2 Daily Logging & Audit Endpoints ────────────────────────
 
     @Volatile

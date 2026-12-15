@@ -8,12 +8,18 @@ import android.os.Build as AndroidBuild
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
@@ -64,6 +70,10 @@ import com.temperance.app.ui.theme.TemperanceTheme
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
 
         // Request POST_NOTIFICATIONS on Android 13+ so the foreground monitor notification is visible
@@ -146,17 +156,25 @@ private fun TemperanceV2App(
     var setupComplete by rememberSaveable { mutableStateOf(app.config.tutorialCompleted) }
 
     if (!setupComplete) {
-        SetupScreen(
-            app = app,
-            onOpenOverlaySettings = onOpenOverlaySettings,
-            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-            onOpenUsageAccessSettings = onOpenUsageAccessSettings,
-            onOpenDeviceAdminSettings = onOpenDeviceAdminSettings,
-            onSetupFinished = {
-                app.config.tutorialCompleted = true
-                setupComplete = true
-            },
-        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            SetupScreen(
+                app = app,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onOpenUsageAccessSettings = onOpenUsageAccessSettings,
+                onOpenDeviceAdminSettings = onOpenDeviceAdminSettings,
+                onSetupFinished = {
+                    app.config.tutorialCompleted = true
+                    setupComplete = true
+                },
+            )
+        }
         return
     }
 
