@@ -653,7 +653,8 @@ export function compileDailyDigest(
     }
 
     for (const c of coalesced) {
-      const t = c.start.slice(11, 19);
+      const evDate = c.start.slice(0, 10);
+      const t = evDate !== reportDate ? `${evDate} ${c.start.slice(11, 19)}` : c.start.slice(11, 19);
       const dur = c.totalSec > 0 ? ` (${formatDuration(c.totalSec)})` : "";
       const rep = c.count > 1 ? ` x${c.count}` : "";
       const src = c.domain || c.app || "unknown";
@@ -665,6 +666,16 @@ export function compileDailyDigest(
       if (c.snippet) line += ` | excerpt="${c.snippet.replace(/\s+/g, " ")}"`;
       lines.push(line);
     }
+  }
+
+  const delayedCount = sorted.filter((e) => e.timestamp.slice(0, 10) < reportDate).length;
+  if (delayedCount > 0) {
+    lines.splice(
+      2,
+      0,
+      `> Note: ${delayedCount} event(s) in this log occurred on an earlier date while a device was offline (Wi-Fi/network off) and just synced. Review them in chronological context alongside today's activity.`,
+      ""
+    );
   }
 
   let digestText = lines.join("\n");
@@ -777,6 +788,16 @@ export function buildDailyReviewSystemPrompt(
   }
 
   sections.push(
+    ``,
+    `USER INTENT & REMEDIATION / CLEANUP ACTIONS (CRITICAL NUANCE):`,
+    `- Always consider WHAT the user is doing with sensitive content or services, not merely that a sensitive name/domain appeared.`,
+    `- People recovering from past habits sometimes delete old explicit files/photos/bookmarks, empty downloads, unfollow suggestive accounts, block sites, or log into a magazine/adult/gambling service specifically to CANCEL a subscription, UNSUBSCRIBE, or DELETE an account.`,
+    `- Look for behavioral cues: short focused visits, URLs/titles/text mentioning billing, cancel, unsubscribe, settings, delete/remove, account closure, or file deletion followed by leaving without browsing media. Do NOT flag genuine cleanup, deletion, or cancellation actions as relapses (place nothing in high_confidence_flags; only use review_recommended if the log shows ambiguous or prolonged consumption alongside the visit).`,
+    ``,
+    `DWELL TIME & ENGAGEMENT VS. PASSIVE SCROLL-PAST:`,
+    `- Weigh dwell time (duration), clicks, searches, and repeat visits heavily — especially on algorithmic social feeds (Facebook, Instagram, Reddit, X/Twitter, TikTok, YouTube home feeds).`,
+    `- A brief 1–5 second snippet or title captured while scrolling past an algorithmic feed without clicking, searching, or lingering is incidental exposure — do NOT flag passive scroll-past.`,
+    `- Conversely, clicking into a suggestive/explicit post or profile, searching for it, returning to it repeatedly, or lingering/dwelling on a specific suggestive item for an extended period (e.g., 15–30+ seconds or repeated consecutive snapshots on the same item) indicates intentional engagement and should be evaluated under the active strictness tier.`,
     ``,
     `THREE DISTINCT FLAGGING MECHANISMS (Use the right bucket — never lump everything together):`,
     `1. "high_confidence_flags": You have HIGH confidence the user accessed explicit content, erotica, pornography, or clearly violated the active strictness tier / custom watch-out rules. Be objective and concise; never include graphic descriptions.`,
@@ -1490,6 +1511,9 @@ export async function generateDailyReportForUser(
   const dateStr = reportDate || new Date().toISOString().slice(0, 10);
   const windowStart = `${dateStr}T00:00:00.000Z`;
   const windowEnd = `${dateStr}T23:59:59.999Z`;
+  // Also sweep any previously unreviewed events from the past 14 days that synced late
+  // after a device was offline (Wi-Fi/network off).
+  const catchupCutoff = new Date(Date.parse(windowStart) - 14 * 24 * 60 * 60 * 1000).toISOString();
 
   const [settings, rules, deviceRows, eventRows, exemptRows] = await Promise.all([
     getAiUserSettings(userId),
@@ -1503,9 +1527,13 @@ export async function generateDailyReportForUser(
       `SELECT e.*, d.name as device_name, d.platform as device_platform
        FROM activity_events e
        JOIN devices d ON d.id = e.device_id
-       WHERE e.user_id = ? AND e.timestamp >= ? AND e.timestamp <= ?
+       WHERE e.user_id = ?
+         AND (
+           (e.timestamp >= ? AND e.timestamp <= ?)
+           OR (e.reviewed_report_id IS NULL AND e.timestamp <= ? AND e.timestamp >= ?)
+         )
        ORDER BY e.timestamp ASC`,
-      [userId, windowStart, windowEnd]
+      [userId, windowStart, windowEnd, windowEnd, catchupCutoff]
     ),
     queryAll(
       `SELECT app_identifier, display_name, platform, reason
@@ -1639,13 +1667,18 @@ export async function generateDailyReportForUser(
   );
   const reportId = Number(saved?.id);
 
-  // Mark reviewed events and immediately prune reviewed raw events older than 24h
+  // Mark every included event (today's + any delayed offline catch-up events) as reviewed
   if (eventRows.length > 0 && reportId) {
-    await execute(
-      `UPDATE activity_events SET reviewed_report_id = ?
-       WHERE user_id = ? AND timestamp >= ? AND timestamp <= ?`,
-      [reportId, userId, windowStart, windowEnd]
-    );
+    const ids = eventRows.map((r) => Number(r.id)).filter((id) => Number.isFinite(id));
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const ph = chunk.map(() => "?").join(",");
+      await execute(
+        `UPDATE activity_events SET reviewed_report_id = ?
+         WHERE user_id = ? AND id IN (${ph})`,
+        [reportId, userId, ...chunk]
+      );
+    }
   }
 
   const pruneCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();

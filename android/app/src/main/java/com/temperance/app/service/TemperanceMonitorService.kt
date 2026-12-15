@@ -46,7 +46,7 @@ class TemperanceMonitorService : LifecycleService() {
         val app = TemperanceApplication.instance
         config = app.config
         webSync = WebSyncClient(config)
-        logger = DailyActivityLogger(webSync)
+        logger = DailyActivityLogger(webSync, applicationContext)
         currentLogger = logger
         appUpdater = AppUpdater(applicationContext, "temperance", apiToken = { config.webSyncToken })
 

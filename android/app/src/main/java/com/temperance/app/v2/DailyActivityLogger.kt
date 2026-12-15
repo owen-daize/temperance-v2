@@ -1,6 +1,10 @@
 package com.temperance.app.v2
 
+import android.content.Context
 import android.util.Log
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.temperance.app.data.WebSyncClient
 import com.temperance.app.service.TemperanceAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,25 +12,39 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.net.URI
 import java.time.Instant
 
 /**
- * Temperance v2 — Passive Daily Activity Buffer & Sync Coordinator (Android).
+ * Temperance v2 — Persistent Offline-Safe Daily Activity Logger & Sync Coordinator (Android).
  *
- * Replaces per-screen live AI calls, block overlays, and keyword loops with:
- *   1. Deduplicated buffering of Accessibility snapshots (app + URL + compact text).
- *   2. Smart periodic ML Kit OCR extraction (`ocr_snapshot`) when a screen has
- *      sparse accessibility text (images, video players, custom WebViews).
- *   3. System/integrity logging (app installs, voluntary stop, permission revocations).
- *   4. Batch upload every ~5 minutes to `POST /api/v2/ingest` — clearing uploaded
- *      events immediately from device memory.
+ * Key properties:
+ *   1. Persists queued events to `filesDir/v2_event_queue.jsonl` (up to 5,000 events)
+ *      so logging continues uninterrupted while Wi-Fi/cellular is off AND survives
+ *      app restarts or reboots until connectivity returns.
+ *   2. Tracks screen dwell time (`duration_sec`) between consecutive snapshots so the
+ *      AI can clearly distinguish brief 1–3s feed scroll-past from intentional dwelling.
+ *   3. Runs smart periodic ML Kit OCR (`ocr_snapshot`) on sparse views without saving
+ *      or uploading any screenshot.
+ *   4. Drains buffered batches (250 events/batch) to `POST /api/v2/ingest` once online
+ *      and deletes uploaded entries from local disk immediately.
  */
 class DailyActivityLogger(
     private val webSync: WebSyncClient,
+    context: Context? = null,
 ) {
     private val lock = Mutex()
-    private val buffer = mutableListOf<Map<String, Any?>>()
+    private val buffer = mutableListOf<MutableMap<String, Any?>>()
+    private val queueFile: File? = context?.let { File(it.filesDir, QUEUE_FILENAME) }
+
+    private val moshi: Moshi = Moshi.Builder()
+        .add(KotlinJsonAdapterFactory())
+        .build()
+
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
+    )
 
     private var lastSignature: String = ""
     private var lastEventMs: Long = 0L
@@ -57,6 +75,10 @@ class DailyActivityLogger(
         "com.konylabs.capitalone", "com.paypal.android.p2pmobile", "com.venmo",
     )
 
+    init {
+        loadQueueFromDisk()
+    }
+
     suspend fun recordAccessibilitySnapshot(snapshot: TemperanceAccessibilityService.ContentSnapshot) {
         if (isStoppedByUser) return
         val now = System.currentTimeMillis()
@@ -80,15 +102,44 @@ class DailyActivityLogger(
         val cleanUrl = PiiScrubber.scrubUrl(url, pTerms, scrubOn)
 
         val sig = "$pkg|${cleanUrl ?: ""}|${textSample.take(80)}"
+        val elapsedSec = if (lastEventMs > 0L) {
+            ((now - lastEventMs) / 1000L).coerceIn(0L, MAX_DWELL_DELTA_SEC).toInt()
+        } else {
+            0
+        }
+
         if (sig == lastSignature && (now - lastEventMs) < DEDUP_WINDOW_MS) {
+            // User is still dwelling on the same screen/item — accumulate dwell duration
+            if (elapsedSec > 0) {
+                lock.withLock {
+                    buffer.lastOrNull()?.let { prev ->
+                        val cur = (prev["duration_sec"] as? Number)?.toInt() ?: 0
+                        prev["duration_sec"] = (cur + elapsedSec).coerceAtMost(3600)
+                    }
+                }
+                lastEventMs = now
+            }
             return
         }
+
+        // Before recording the new screen, finalize dwell duration on the previous screen
+        if (elapsedSec > 0) {
+            lock.withLock {
+                buffer.lastOrNull()?.let { prev ->
+                    val cur = (prev["duration_sec"] as? Number)?.toInt() ?: 0
+                    if (cur == 0) {
+                        prev["duration_sec"] = elapsedSec
+                    }
+                }
+            }
+        }
+
         lastSignature = sig
         lastEventMs = now
 
         val eventType = if (!cleanUrl.isNullOrBlank()) "page_visit" else "app_session"
         enqueue(
-            mapOf(
+            mutableMapOf(
                 "timestamp" to Instant.now().toString(),
                 "event_type" to eventType,
                 "app_name" to pkg,
@@ -96,7 +147,7 @@ class DailyActivityLogger(
                 "title" to (domain ?: pkg),
                 "url" to cleanUrl,
                 "snippet" to textSample.ifBlank { null },
-                "duration_sec" to 0,
+                "duration_sec" to 1,
             )
         )
         Log.i(TAG, "Captured $eventType app=$pkg domain=${domain ?: "-"} textLen=${textSample.length} queued=$queuedCount")
@@ -109,14 +160,14 @@ class DailyActivityLogger(
             val ocrText = PiiScrubber.scrubText(rawOcr, pTerms, scrubOn)
             if (!ocrText.isNullOrBlank()) {
                 enqueue(
-                    mapOf(
+                    mutableMapOf(
                         "timestamp" to Instant.now().toString(),
                         "event_type" to "ocr_snapshot",
                         "app_name" to pkg,
                         "domain" to domain,
                         "title" to "On-screen text ($pkg)",
                         "snippet" to ocrText,
-                        "duration_sec" to 0,
+                        "duration_sec" to 1,
                     )
                 )
                 Log.i(TAG, "Captured ocr_snapshot app=$pkg ocrLen=${ocrText.length} queued=$queuedCount")
@@ -131,12 +182,13 @@ class DailyActivityLogger(
         snippet: String,
     ) {
         enqueue(
-            mapOf(
+            mutableMapOf(
                 "timestamp" to Instant.now().toString(),
                 "event_type" to eventType,
                 "app_name" to appName,
                 "title" to title,
                 "snippet" to snippet.take(600),
+                "duration_sec" to 0,
             )
         )
     }
@@ -153,29 +205,46 @@ class DailyActivityLogger(
         return webSync.reportLoggingState("resume", "")
     }
 
+    /**
+     * Drains queued events to `/api/v2/ingest` in batches of 250 so multi-day
+     * offline backlogs upload cleanly the moment connectivity returns.
+     */
     suspend fun flushToServer(): Int {
         if (isStoppedByUser) return 0
-        val batch: List<Map<String, Any?>> = lock.withLock {
-            if (buffer.isEmpty()) emptyList() else buffer.toList()
-        }
-        val ok = webSync.ingestV2Events(batch)
-        if (ok) {
+        var totalUploaded = 0
+
+        for (batchIdx in 0 until MAX_BATCHES_PER_FLUSH) {
+            val batch: List<Map<String, Any?>> = lock.withLock {
+                if (buffer.isEmpty()) emptyList()
+                else buffer.take(UPLOAD_BATCH_SIZE).map { it.toMap() }
+            }
+            if (batchIdx > 0 && batch.isEmpty()) break
+
+            val ok = webSync.ingestV2Events(batch)
+            if (!ok) {
+                // Offline or transient error — keep events safely persisted on disk
+                break
+            }
+
             lastSyncMs = System.currentTimeMillis()
             _lastSyncMsFlow.value = lastSyncMs
+
             if (batch.isNotEmpty()) {
                 lock.withLock {
                     repeat(minOf(batch.size, buffer.size)) { buffer.removeAt(0) }
                     queuedCount = buffer.size
                     _queuedCountFlow.value = queuedCount
+                    persistQueueLocked()
                 }
-                Log.i(TAG, "Flushed ${batch.size} v2 events to Temperance webapp")
-                return batch.size
+                totalUploaded += batch.size
+                Log.i(TAG, "Flushed ${batch.size} v2 events to Temperance webapp (remaining=$queuedCount)")
             }
+            if (batch.size < UPLOAD_BATCH_SIZE) break
         }
-        return 0
+        return totalUploaded
     }
 
-    private suspend fun enqueue(event: Map<String, Any?>) {
+    private suspend fun enqueue(event: MutableMap<String, Any?>) {
         lock.withLock {
             if (buffer.size >= MAX_BUFFER_SIZE) {
                 buffer.removeAt(0)
@@ -183,6 +252,56 @@ class DailyActivityLogger(
             buffer.add(event)
             queuedCount = buffer.size
             _queuedCountFlow.value = queuedCount
+            persistQueueLocked()
+        }
+    }
+
+    private fun loadQueueFromDisk() {
+        val f = queueFile ?: return
+        if (!f.exists()) return
+        try {
+            val loaded = mutableListOf<MutableMap<String, Any?>>()
+            f.forEachLine { line ->
+                val trimmed = line.trim()
+                if (trimmed.isNotEmpty()) {
+                    try {
+                        val parsed = mapAdapter.fromJson(trimmed)
+                        if (parsed != null) loaded.add(parsed.toMutableMap())
+                    } catch (_: Exception) {}
+                }
+            }
+            val keep = if (loaded.size > MAX_BUFFER_SIZE) loaded.takeLast(MAX_BUFFER_SIZE) else loaded
+            buffer.addAll(keep)
+            queuedCount = buffer.size
+            _queuedCountFlow.value = queuedCount
+            if (buffer.isNotEmpty()) {
+                Log.i(TAG, "Restored ${buffer.size} offline-queued v2 event(s) from disk")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to restore offline event queue", e)
+        }
+    }
+
+    private fun persistQueueLocked() {
+        val f = queueFile ?: return
+        try {
+            if (buffer.isEmpty()) {
+                if (f.exists()) f.delete()
+                return
+            }
+            val tmp = File(f.parentFile, "$QUEUE_FILENAME.tmp")
+            tmp.bufferedWriter().use { w ->
+                for (ev in buffer) {
+                    w.write(mapAdapter.toJson(ev))
+                    w.newLine()
+                }
+            }
+            if (!tmp.renameTo(f)) {
+                tmp.copyTo(f, overwrite = true)
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist offline event queue", e)
         }
     }
 
@@ -198,8 +317,12 @@ class DailyActivityLogger(
 
     companion object {
         private const val TAG = "DailyActivityLogger"
+        private const val QUEUE_FILENAME = "v2_event_queue.jsonl"
         private const val DEDUP_WINDOW_MS = 12_000L
+        private const val MAX_DWELL_DELTA_SEC = 180L
         private const val OCR_COOLDOWN_MS = 25_000L
-        private const val MAX_BUFFER_SIZE = 400
+        private const val MAX_BUFFER_SIZE = 5_000
+        private const val UPLOAD_BATCH_SIZE = 250
+        private const val MAX_BATCHES_PER_FLUSH = 20
     }
 }

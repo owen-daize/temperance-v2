@@ -116,65 +116,80 @@ def notify_logging_state(action: str, reason: str = "") -> bool:
 
 
 def sync_queued_events() -> int:
-    """Upload buffered events to POST /api/v2/ingest and delete uploaded rows."""
+    """
+    Upload buffered offline/pending events to POST /api/v2/ingest and delete
+    uploaded rows. Drains up to 10 batches (2,500 events) per cycle so a
+    multi-day offline backlog catches up promptly once Wi-Fi returns.
+    """
     api_url, api_key = _get_api_creds()
     if not api_key:
         return 0
 
-    events = store.fetch_pending_events(limit=250)
     plat = "windows" if IS_WINDOWS else "linux"
+    total_uploaded = 0
 
-    payload_events = [
-        {
-            "timestamp": e["timestamp"],
-            "event_type": e["event_type"],
-            "app_name": e["app_name"],
-            "domain": e["domain"],
-            "title": e["title"],
-            "url": e["url"],
-            "snippet": e["snippet"],
-            "duration_sec": e["duration_sec"],
-            "metadata": e["metadata"],
-        }
-        for e in events
-    ]
+    for batch_num in range(10):
+        events = store.fetch_pending_events(limit=250)
+        if batch_num > 0 and not events:
+            break
 
-    try:
-        resp = requests.post(
-            f"{api_url}/api/v2/ingest",
-            headers={"x-api-key": api_key, "Content-Type": "application/json"},
-            json={
-                "platform": plat,
-                "client_version": CLIENT_VERSION,
-                "events": payload_events,
-            },
-            timeout=20,
-        )
-        if resp.status_code == 200:
-            if events:
-                store.delete_events([e["id"] for e in events])
-            try:
-                data = resp.json()
-                if isinstance(data.get("exempt_apps"), list):
-                    store.set_exempt_apps(data["exempt_apps"])
-                if isinstance(data.get("pii_scrubbing_enabled"), bool):
-                    store.set_setting(
-                        "pii_scrubbing_enabled", "1" if data["pii_scrubbing_enabled"] else "0"
-                    )
-                if isinstance(data.get("personal_redaction_terms"), list):
-                    store.set_personal_redaction_terms(
-                        [str(t) for t in data["personal_redaction_terms"]]
-                    )
-            except Exception:
-                pass
-            store.set_setting("last_sync_at", store.utc_now_iso())
-            store.set_setting("last_sync_status", "ok")
-            return len(events)
-        store.set_setting("last_sync_status", f"HTTP {resp.status_code}")
-    except Exception as e:
-        store.set_setting("last_sync_status", str(e)[:120])
-        logger.debug("Sync failed: %s", e)
-    return 0
+        payload_events = [
+            {
+                "timestamp": e["timestamp"],
+                "event_type": e["event_type"],
+                "app_name": e["app_name"],
+                "domain": e["domain"],
+                "title": e["title"],
+                "url": e["url"],
+                "snippet": e["snippet"],
+                "duration_sec": e["duration_sec"],
+                "metadata": e["metadata"],
+            }
+            for e in events
+        ]
+
+        try:
+            resp = requests.post(
+                f"{api_url}/api/v2/ingest",
+                headers={"x-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "platform": plat,
+                    "client_version": CLIENT_VERSION,
+                    "events": payload_events,
+                },
+                timeout=20,
+            )
+            if resp.status_code == 200:
+                if events:
+                    store.delete_events([e["id"] for e in events])
+                    total_uploaded += len(events)
+                try:
+                    data = resp.json()
+                    if isinstance(data.get("exempt_apps"), list):
+                        store.set_exempt_apps(data["exempt_apps"])
+                    if isinstance(data.get("pii_scrubbing_enabled"), bool):
+                        store.set_setting(
+                            "pii_scrubbing_enabled", "1" if data["pii_scrubbing_enabled"] else "0"
+                        )
+                    if isinstance(data.get("personal_redaction_terms"), list):
+                        store.set_personal_redaction_terms(
+                            [str(t) for t in data["personal_redaction_terms"]]
+                        )
+                except Exception:
+                    pass
+                store.set_setting("last_sync_at", store.utc_now_iso())
+                store.set_setting("last_sync_status", "ok")
+                if len(events) < 250:
+                    break
+            else:
+                store.set_setting("last_sync_status", f"HTTP {resp.status_code}")
+                break
+        except Exception as e:
+            store.set_setting("last_sync_status", str(e)[:120])
+            logger.debug("Sync failed (events stay buffered offline): %s", e)
+            break
+
+    return total_uploaded
 
 
 def fetch_remote_exemptions() -> tuple[bool, list[dict[str, Any]], str]:
