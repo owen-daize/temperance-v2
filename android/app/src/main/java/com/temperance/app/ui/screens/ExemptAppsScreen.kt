@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +53,7 @@ import com.temperance.app.ui.theme.Gold
 import com.temperance.app.ui.theme.Green
 import com.temperance.app.ui.theme.Navy600
 import com.temperance.app.ui.theme.Navy700
+import com.temperance.app.ui.theme.Navy800
 import com.temperance.app.ui.theme.Navy900
 import com.temperance.app.ui.theme.Red
 import com.temperance.app.ui.theme.RedBg
@@ -65,9 +67,9 @@ private data class InstalledAppItem(
 )
 
 /**
- * Temperance v2 Exempt Apps Screen — searchable installed-app picker + live
- * synced exemptions list. Every added/removed exemption immediately notifies
- * the accountability partner.
+ * Temperance v2 Exempt Apps Screen — searchable installed-app picker (full A–Z
+ * LazyColumn) + live synced exemptions list. Every added/removed exemption
+ * immediately notifies the accountability partner.
  */
 @Composable
 fun ExemptAppsScreen(app: TemperanceApplication) {
@@ -118,126 +120,129 @@ fun ExemptAppsScreen(app: TemperanceApplication) {
         installedApps
             .filter { it.packageName.lowercase() !in exemptIdents }
             .filter { q.isBlank() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
-            .take(40)
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 12.dp, bottom = 20.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Partner transparency notice banner
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            colors = CardDefaults.cardColors(containerColor = AmberBg),
-            shape = RoundedCornerShape(13.dp),
-            border = BorderStroke(1.dp, AmberBorder),
-        ) {
-            Column(Modifier.padding(14.dp)) {
-                Text(
-                    "Partner Notification Active",
-                    color = Amber,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "Exempted apps skip accessibility text & on-device OCR. Adding or removing any exemption immediately alerts your accountability partner.",
-                    color = Color(0xFFE4D0A1),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+        item(key = "banner") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                colors = CardDefaults.cardColors(containerColor = AmberBg),
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(1.dp, AmberBorder),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(
+                        "Partner Notification Active",
+                        color = Amber,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "Exempted apps skip accessibility text & on-device OCR. Adding or removing any exemption immediately alerts your accountability partner.",
+                        color = Color(0xFFE4D0A1),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
 
         if (statusMsg.isNotBlank()) {
-            Text(
-                statusMsg,
-                color = if (statusMsg.startsWith("Error")) Red else Green,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
-            )
+            item(key = "status") {
+                Text(
+                    statusMsg,
+                    color = if (statusMsg.startsWith("Error")) Red else Green,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                )
+            }
         }
 
         // Active Exemptions Card
-        Section(
-            title = "Active Exemptions (${exemptions.size})",
-            description = "Synced across your account and visible to your partner.",
-        ) {
-            if (loading) {
-                Text("Loading exemptions…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (exemptions.isEmpty()) {
-                Text(
-                    "No apps exempted yet. All apps are included in your daily review.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    exemptions.forEach { ex ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Navy900, RoundedCornerShape(10.dp))
-                                .border(
-                                    1.dp,
-                                    if (ex.highRisk) Red.copy(alpha = 0.5f) else Navy600,
-                                    RoundedCornerShape(10.dp),
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        ex.displayName,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
+        item(key = "active_exemptions") {
+            Section(
+                title = "Active Exemptions (${exemptions.size})",
+                description = "Synced across your account and visible to your partner.",
+            ) {
+                if (loading) {
+                    Text("Loading exemptions…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (exemptions.isEmpty()) {
+                    Text(
+                        "No apps exempted yet. All apps are included in your daily review.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        exemptions.forEach { ex ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Navy900, RoundedCornerShape(10.dp))
+                                    .border(
+                                        1.dp,
+                                        if (ex.highRisk) Red.copy(alpha = 0.5f) else Navy600,
+                                        RoundedCornerShape(10.dp),
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Box(
-                                        Modifier
-                                            .background(Navy700, RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 6.dp, vertical = 1.dp),
-                                    ) {
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            ex.platform.uppercase(),
-                                            fontSize = 9.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            ex.displayName,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
-                                    }
-                                    if (ex.highRisk) {
                                         Spacer(Modifier.width(6.dp))
                                         Box(
                                             Modifier
-                                                .background(RedBg, RoundedCornerShape(6.dp))
+                                                .background(Navy700, RoundedCornerShape(6.dp))
                                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                                         ) {
-                                            Text("RISK", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Red)
+                                            Text(
+                                                ex.platform.uppercase(),
+                                                fontSize = 9.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (ex.highRisk) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(
+                                                Modifier
+                                                    .background(RedBg, RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            ) {
+                                                Text("RISK", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Red)
+                                            }
                                         }
                                     }
-                                }
-                                if (ex.reason.isNotBlank()) {
-                                    Text(
-                                        ex.reason,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        val (ok, msg) = webSync.removeAppExemption(ex.id)
-                                        statusMsg = if (ok) "Removed ${ex.displayName} — partner notified." else "Error: $msg"
-                                        if (ok) reloadExemptions()
+                                    if (ex.reason.isNotBlank()) {
+                                        Text(
+                                            ex.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
-                                },
-                            ) {
-                                Text("Remove", color = Red)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val (ok, msg) = webSync.removeAppExemption(ex.id)
+                                            statusMsg = if (ok) "Removed ${ex.displayName} — partner notified." else "Error: $msg"
+                                            if (ok) reloadExemptions()
+                                        }
+                                    },
+                                ) {
+                                    Text("Remove", color = Red)
+                                }
                             }
                         }
                     }
@@ -245,59 +250,59 @@ fun ExemptAppsScreen(app: TemperanceApplication) {
             }
         }
 
-        // Installed App Picker Card
-        Section(
-            title = "Exempt an Installed App",
-            description = "Tap any app below to exempt it (useful for password managers, banking, or work tools).",
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = { Text("Search installed apps…") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                filteredApps.forEach { appItem ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Navy900, RoundedCornerShape(10.dp))
-                            .border(1.dp, Navy600.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                            .clickable {
-                                pendingPick = appItem
-                                reasonDraft = ""
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                appItem.label,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                appItem.packageName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text("+ Exempt", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
+        // Installed App Picker Header & Search Bar
+        item(key = "picker_header") {
+            Section(
+                title = "Exempt an Installed App (${filteredApps.size})",
+                description = "Tap any app below to exempt it (useful for password managers, banking, or work tools).",
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search installed apps…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { reloadExemptions() },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Navy600),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Refresh Synced Exemptions")
                 }
             }
+        }
 
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = { reloadExemptions() },
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, Navy600),
-                modifier = Modifier.fillMaxWidth(),
+        // Full A-Z scrollable list of installed apps (lazily composed for smooth scrolling)
+        items(filteredApps, key = { it.packageName }) { appItem ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .background(Navy800, RoundedCornerShape(11.dp))
+                    .border(1.dp, Navy600.copy(alpha = 0.8f), RoundedCornerShape(11.dp))
+                    .clickable {
+                        pendingPick = appItem
+                        reasonDraft = ""
+                    }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Refresh List")
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        appItem.label,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        appItem.packageName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text("+ Exempt", color = Gold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
     }
