@@ -18,9 +18,15 @@ Linux:
     self-restarting watchdog process on non-systemd Linux environments.
 
 Windows:
-  - Writes a lightweight self-restarting watchdog wrapper script and registers a
-    Task Scheduler task (`TemperanceV2Logger`) with `RestartOnFailure` (every 1m,
-    999 retries), no battery stop, and no execution time limit, then starts it.
+  - Runs a 100% windowless pure-Python watchdog (`pythonw.exe -m desktop.service_manager --watchdog`)
+    protected by a single-instance named Windows Mutex so killing `logger_daemon` in Task
+    Manager restarts it in 3 seconds (and immediately triggers a tamper alert).
+  - Registers a Task Scheduler task (`TemperanceV2Logger`) via UTF-16 XML with
+    `RestartOnFailure` (every 1m, 999 retries), `DisallowStartIfOnBatteries=false`,
+    `StopIfGoingOnBatteries=false`, `ExecutionTimeLimit=PT0S`, and `AllowHardTerminate=false`
+    so even killing the watchdog itself brings it back automatically.
+  - Also registers a belt-and-suspenders `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`
+    entry so logon autostart survives even if Task Scheduler is restricted.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -39,15 +46,15 @@ IS_WINDOWS = sys.platform == "win32"
 _NOWIN = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
 SERVICE_NAME = "temperance-v2.service"
 WIN_TASK_NAME = "TemperanceV2Logger"
+WIN_RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def _python_exe() -> str:
-    if IS_WINDOWS:
-        # Prefer pythonw.exe so the background daemon has no console window
+def _python_exe(windowless: bool = True) -> str:
+    if IS_WINDOWS and windowless:
         cand = Path(sys.executable).with_name("pythonw.exe")
         if cand.exists():
             return str(cand)
@@ -103,7 +110,7 @@ def _install_linux_user_service() -> dict[str, Any]:
     unit_path.parent.mkdir(parents=True, exist_ok=True)
 
     workdir = str(_repo_root())
-    py = _python_exe()
+    py = _python_exe(windowless=False)
     data_dir = str(store.get_data_dir())
 
     env_lines = [f"Environment=TEMPERANCE_V2_DATA_DIR={data_dir}"]
@@ -156,7 +163,7 @@ def _install_linux_user_service() -> dict[str, Any]:
         capture_output=True, text=True, timeout=10,
     )
 
-    # Best-effort enable-linger so service can keep running even across session transitions
+    # Best-effort enable-linger so service can keep running across session transitions
     try:
         subprocess.run(["loginctl", "enable-linger", os.environ.get("USER", "")], capture_output=True, timeout=4)
     except Exception:
@@ -169,7 +176,6 @@ def _install_linux_user_service() -> dict[str, Any]:
             "error": (enable_r.stderr or enable_r.stdout or "systemctl enable failed").strip(),
         }
 
-    # If the unit file changed while already active, restart so updated env/code takes effect
     if changed:
         subprocess.run(["systemctl", "--user", "restart", SERVICE_NAME], capture_output=True, timeout=10)
 
@@ -188,7 +194,7 @@ def _install_linux_xdg_autostart() -> dict[str, Any]:
     desktop_file = autostart_dir / "temperance-v2-daemon.desktop"
 
     workdir = str(_repo_root())
-    py = _python_exe()
+    py = _python_exe(windowless=False)
     data_dir = str(store.get_data_dir())
 
     wrapper = store.get_data_dir() / "run_daemon_watchdog.sh"
@@ -234,77 +240,128 @@ def _install_linux_xdg_autostart() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Windows Task Scheduler (with RestartOnFailure) + watchdog wrapper
+# Windows Task Scheduler (RestartOnFailure) + HKCU Run + Pure-Python Watchdog
 # ---------------------------------------------------------------------------
+
+def _is_windows_admin() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _set_windows_hkcu_run(command_line: str) -> bool:
+    """Register HKCU\\...\\Run logon backup (works without admin rights)."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg  # type: ignore
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, WIN_RUN_REG_PATH) as k:
+            winreg.SetValueEx(k, WIN_TASK_NAME, 0, winreg.REG_SZ, command_line)
+        return True
+    except Exception:
+        return False
+
+
+def _has_windows_hkcu_run() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg  # type: ignore
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WIN_RUN_REG_PATH) as k:
+            val, _ = winreg.QueryValueEx(k, WIN_TASK_NAME)
+            return bool(val)
+    except Exception:
+        return False
+
 
 def _install_windows_task() -> dict[str, Any]:
     workdir = str(_repo_root())
-    py = _python_exe()
+    pyw = _python_exe(windowless=True)
     data_dir = str(store.get_data_dir())
+    is_admin = _is_windows_admin()
 
-    wrapper = store.get_data_dir() / "run_daemon_watchdog.bat"
-    wrapper.write_text(
-        "@echo off\r\n"
-        f'set "TEMPERANCE_V2_DATA_DIR={data_dir}"\r\n'
-        f'cd /d "{workdir}"\r\n'
-        ":loop\r\n"
-        f'"{py}" -m desktop.logger_daemon\r\n'
-        "timeout /t 5 /nobreak >nul\r\n"
-        "goto loop\r\n",
-        encoding="utf-8",
+    # Pass explicit --data-dir so the watchdog always targets the exact right DB even
+    # when launched by Task Scheduler or HKCU\Run without inherited env vars.
+    args = f'-m desktop.service_manager --watchdog --data-dir "{data_dir}"'
+    run_cmd = f'"{pyw}" {args}'
+
+    principals_xml = (
+        "  <Principals>\n"
+        '    <Principal id="Author">\n'
+        "      <LogonType>InteractiveToken</LogonType>\n"
+        f"      <RunLevel>{'HighestAvailable' if is_admin else 'LeastPrivilege'}</RunLevel>\n"
+        "    </Principal>\n"
+        "  </Principals>\n"
     )
 
-    # Task XML with RestartOnFailure + no battery stop + unlimited run duration
     task_xml = store.get_data_dir() / "temperance_v2_task.xml"
     task_xml.write_text(
         '<?xml version="1.0" encoding="UTF-16"?>\r\n'
         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\r\n'
-        '  <Triggers>\r\n'
-        '    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>\r\n'
-        '  </Triggers>\r\n'
-        '  <Settings>\r\n'
-        '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n'
-        '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n'
-        '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n'
-        '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n'
-        '    <AllowHardTerminate>false</AllowHardTerminate>\r\n'
-        '    <RestartOnFailure>\r\n'
-        '      <Interval>PT1M</Interval>\r\n'
-        '      <Count>999</Count>\r\n'
-        '    </RestartOnFailure>\r\n'
-        '    <Hidden>true</Hidden>\r\n'
-        '    <Enabled>true</Enabled>\r\n'
-        '  </Settings>\r\n'
+        "  <Triggers>\r\n"
+        "    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>\r\n"
+        "  </Triggers>\r\n"
+        f"{principals_xml}"
+        "  <Settings>\r\n"
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n"
+        "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n"
+        "    <AllowHardTerminate>false</AllowHardTerminate>\r\n"
+        "    <RestartOnFailure>\r\n"
+        "      <Interval>PT1M</Interval>\r\n"
+        "      <Count>999</Count>\r\n"
+        "    </RestartOnFailure>\r\n"
+        "    <Hidden>true</Hidden>\r\n"
+        "    <Enabled>true</Enabled>\r\n"
+        "  </Settings>\r\n"
         '  <Actions Context="Author">\r\n'
-        '    <Exec>\r\n'
-        '      <Command>cmd.exe</Command>\r\n'
-        f'      <Arguments>/c "{wrapper}"</Arguments>\r\n'
-        f'      <WorkingDirectory>{workdir}</WorkingDirectory>\r\n'
-        '    </Exec>\r\n'
-        '  </Actions>\r\n'
-        '</Task>\r\n',
+        "    <Exec>\r\n"
+        f"      <Command>{_xml_escape(pyw)}</Command>\r\n"
+        f"      <Arguments>{_xml_escape(args)}</Arguments>\r\n"
+        f"      <WorkingDirectory>{_xml_escape(workdir)}</WorkingDirectory>\r\n"
+        "    </Exec>\r\n"
+        "  </Actions>\r\n"
+        "</Task>\r\n",
         encoding="utf-16",
     )
 
     r = subprocess.run(
         ["schtasks", "/Create", "/F", "/TN", WIN_TASK_NAME, "/XML", str(task_xml)],
-        capture_output=True, text=True, timeout=10, creationflags=_NOWIN,
+        capture_output=True, text=True, timeout=15, creationflags=_NOWIN,
     )
-    autostart_ok = r.returncode == 0
-    if not autostart_ok:
-        # Fallback to simple ONLOGON creation if XML import was rejected
+    task_ok = r.returncode == 0
+    if not task_ok:
         r2 = subprocess.run(
-            [
-                "schtasks", "/Create", "/F", "/TN", WIN_TASK_NAME,
-                "/TR", f'cmd.exe /c "{wrapper}"', "/SC", "ONLOGON",
-            ],
-            capture_output=True, text=True, timeout=10, creationflags=_NOWIN,
+            ["schtasks", "/Create", "/F", "/TN", WIN_TASK_NAME, "/TR", run_cmd, "/SC", "ONLOGON"],
+            capture_output=True, text=True, timeout=15, creationflags=_NOWIN,
         )
-        autostart_ok = r2.returncode == 0
+        task_ok = r2.returncode == 0
 
+    # Belt-and-suspenders HKCU\...\Run entry (always succeeds without UAC)
+    run_reg_ok = _set_windows_hkcu_run(run_cmd)
+
+    # Start the windowless watchdog right now if daemon is not already responding
     if not is_daemon_responding():
+        env = os.environ.copy()
+        env["TEMPERANCE_V2_DATA_DIR"] = data_dir
         subprocess.Popen(
-            ["cmd.exe", "/c", str(wrapper)],
+            [pyw, "-m", "desktop.service_manager", "--watchdog", "--data-dir", data_dir],
+            cwd=workdir,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -313,10 +370,69 @@ def _install_windows_task() -> dict[str, Any]:
 
     return {
         "ok": True,
-        "mode": "windows-task",
-        "autostart": autostart_ok,
-        "wrapper": str(wrapper),
+        "mode": "windows-task" if task_ok else "windows-run-key",
+        "autostart": task_ok or run_reg_ok,
+        "task_registered": task_ok,
+        "run_key_registered": run_reg_ok,
     }
+
+
+def _acquire_windows_mutex() -> Any | None:
+    """Ensure only one Windows watchdog instance runs at a time."""
+    if not IS_WINDOWS:
+        return True
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, "Local\\TemperanceV2WatchdogMutex")
+        ERROR_ALREADY_EXISTS = 183
+        if not handle or kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+            if handle:
+                kernel32.CloseHandle(handle)
+            return None
+        return handle
+    except Exception:
+        return True
+
+
+def run_watchdog_loop(data_dir: str | None = None) -> None:
+    """
+    Windowless self-restarting supervisor for `desktop.logger_daemon`.
+    Used primarily on Windows (under `pythonw.exe`) so killing the daemon in Task
+    Manager brings it back within 3 seconds with zero flashing console windows.
+    """
+    if data_dir:
+        os.environ["TEMPERANCE_V2_DATA_DIR"] = data_dir
+
+    mutex = _acquire_windows_mutex()
+    if mutex is None:
+        return  # another watchdog is already supervising
+
+    workdir = str(_repo_root())
+    py = _python_exe(windowless=True)
+    env = os.environ.copy()
+    if data_dir:
+        env["TEMPERANCE_V2_DATA_DIR"] = data_dir
+
+    while True:
+        # If another daemon instance is already healthy on port 8080, wait quietly
+        if is_daemon_responding(timeout=1.0):
+            time.sleep(5.0)
+            continue
+        try:
+            proc = subprocess.Popen(
+                [py, "-m", "desktop.logger_daemon"],
+                cwd=workdir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=_NOWIN if IS_WINDOWS else 0,
+            )
+            proc.wait()
+        except Exception:
+            pass
+        time.sleep(3.0)
 
 
 # ---------------------------------------------------------------------------
@@ -349,16 +465,21 @@ def get_service_health() -> dict[str, Any]:
     """Inspect whether autostart is configured and whether the daemon is currently up."""
     running = is_daemon_responding(timeout=0.8)
     if IS_WINDOWS:
-        autostart = False
+        task_ok = False
         try:
             r = subprocess.run(
                 ["schtasks", "/Query", "/TN", WIN_TASK_NAME],
                 capture_output=True, timeout=4, creationflags=_NOWIN,
             )
-            autostart = r.returncode == 0
+            task_ok = r.returncode == 0
         except Exception:
             pass
-        return {"running": running, "autostart": autostart, "mode": "windows-task"}
+        run_ok = _has_windows_hkcu_run()
+        return {
+            "running": running,
+            "autostart": task_ok or run_ok,
+            "mode": "windows-task" if task_ok else ("windows-run-key" if run_ok else "none"),
+        }
 
     if _has_system_service():
         return {
@@ -386,3 +507,32 @@ def get_service_health() -> dict[str, Any]:
         "autostart": xdg.exists(),
         "mode": "xdg-autostart" if xdg.exists() else "none",
     }
+
+
+def _cli() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Temperance v2 Service & Watchdog Manager")
+    parser.add_argument("--install", action="store_true", help="Install/enable autostart service and start daemon")
+    parser.add_argument("--watchdog", action="store_true", help="Run windowless self-restarting daemon watchdog")
+    parser.add_argument("--status", action="store_true", help="Print JSON service health")
+    parser.add_argument("--data-dir", default=None, help="Explicit TEMPERANCE_V2_DATA_DIR override")
+    ns = parser.parse_args()
+
+    if ns.data_dir:
+        os.environ["TEMPERANCE_V2_DATA_DIR"] = ns.data_dir
+
+    if ns.watchdog:
+        run_watchdog_loop(ns.data_dir)
+    elif ns.install:
+        import json
+        res = ensure_daemon_service_running()
+        print(json.dumps(res))
+        sys.exit(0 if res.get("ok") else 1)
+    else:
+        import json
+        print(json.dumps(get_service_health()))
+
+
+if __name__ == "__main__":
+    _cli()

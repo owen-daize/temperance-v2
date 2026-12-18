@@ -159,6 +159,17 @@ def is_extension_installed_for_browser(browser: dict[str, Any]) -> bool:
 
     if family == "firefox":
         if IS_WINDOWS:
+            for base in (
+                os.environ.get("ProgramFiles", r"C:\Program Files"),
+                os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            ):
+                p = Path(base) / "Mozilla Firefox" / "distribution" / "policies.json"
+                if p.exists():
+                    try:
+                        if _FIREFOX_EXT_ID in p.read_text(encoding="utf-8", errors="ignore"):
+                            return True
+                    except Exception:
+                        pass
             return False
         policy_path = Path("/etc/firefox/policies/policies.json")
         if policy_path.exists():
@@ -313,6 +324,7 @@ def _install_chromium_linux(browser: dict[str, str], ext_dir: Path) -> dict[str,
                     "installation_mode": "force_installed",
                     "update_url": "http://127.0.0.1:8080/v2/chrome-update.xml",
                     "override_update_url": True,
+                    "incognito": "spanning",
                 }
             }
         },
@@ -353,6 +365,36 @@ def _install_chromium_linux(browser: dict[str, str], ext_dir: Path) -> dict[str,
     }
 
 
+def _run_elevated_windows_ps1(script_body: str, timeout: int = 60) -> tuple[bool, str]:
+    """Write a temporary UTF-8 .ps1 script and execute it elevated via UAC (avoids nested quoting bugs)."""
+    fd, ps1_path = tempfile.mkstemp(prefix="temperance_v2_", suffix=".ps1")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
+            f.write(script_body)
+        escaped = ps1_path.replace("'", "''")
+        res = subprocess.run(
+            [
+                "powershell", "-NoProfile", "-Command",
+                f"$p = Start-Process powershell -Verb RunAs -Wait -PassThru "
+                f"-ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','{escaped}'); "
+                f"exit $p.ExitCode",
+            ],
+            capture_output=True, text=True, timeout=timeout, creationflags=_NOWIN,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            return False, err or f"Elevation cancelled or failed (exit {res.returncode})"
+        return True, (res.stdout or "").strip()
+    except Exception as e:
+        return False, str(e)
+    finally:
+        if os.path.exists(ps1_path):
+            try:
+                os.unlink(ps1_path)
+            except Exception:
+                pass
+
+
 def _install_chromium_windows(browser: dict[str, str], ext_dir: Path) -> dict[str, Any]:
     name = browser.get("name", "Browser")
     data_dir = store.get_data_dir()
@@ -366,32 +408,88 @@ def _install_chromium_windows(browser: dict[str, str], ext_dir: Path) -> dict[st
 
     reg_base = _WINDOWS_REG_PATHS.get(name, r"HKLM:\SOFTWARE\Policies\Google\Chrome")
     forcelist_val = f"{ext_id};http://127.0.0.1:8080/v2/chrome-update.xml"
-    ps_cmd = (
-        f"New-Item -Path '{reg_base}\\ExtensionInstallForcelist' -Force | Out-Null; "
-        f"Set-ItemProperty -Path '{reg_base}\\ExtensionInstallForcelist' -Name '1' -Value '{forcelist_val}'"
-    )
-    try:
-        res = subprocess.run(
-            [
-                "powershell", "-NoProfile", "-Command",
-                f"Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile -Command \"{ps_cmd}\"'",
-            ],
-            capture_output=True, text=True, timeout=60, creationflags=_NOWIN,
-        )
-        if res.returncode == 0:
-            return {
-                "ok": True,
-                "auto_installed": True,
-                "ext_id": ext_id,
-                "path": str(ext_dir),
-                "message": (
-                    f"Force-installed Temperance Logger into {name}! "
-                    f"Restart {name} to activate automatically."
-                ),
+    ext_settings_json = json.dumps(
+        {
+            ext_id: {
+                "installation_mode": "force_installed",
+                "update_url": "http://127.0.0.1:8080/v2/chrome-update.xml",
+                "incognito": "spanning",
             }
-    except Exception as e:
-        return {"ok": False, "error": str(e), "path": str(ext_dir)}
-    return {"ok": False, "error": "Windows elevation was cancelled.", "path": str(ext_dir)}
+        }
+    )
+    ps1 = (
+        "$ErrorActionPreference = 'Stop'\n"
+        f"New-Item -Path '{reg_base}\\ExtensionInstallForcelist' -Force | Out-Null\n"
+        f"Set-ItemProperty -Path '{reg_base}\\ExtensionInstallForcelist' -Name '1' -Value '{forcelist_val}'\n"
+        f"New-Item -Path '{reg_base}' -Force | Out-Null\n"
+        "$extSettings = @'\n"
+        f"{ext_settings_json}\n"
+        "'@\n"
+        f"Set-ItemProperty -Path '{reg_base}' -Name 'ExtensionSettings' -Value $extSettings\n"
+    )
+    ok, err = _run_elevated_windows_ps1(ps1)
+    if ok:
+        return {
+            "ok": True,
+            "auto_installed": True,
+            "ext_id": ext_id,
+            "path": str(ext_dir),
+            "message": (
+                f"Force-installed Temperance Logger into {name} (including Incognito)! "
+                f"Restart {name} to activate automatically."
+            ),
+        }
+    return {"ok": False, "error": err or "Windows elevation was cancelled.", "path": str(ext_dir)}
+
+
+def _install_firefox_windows(browser: dict[str, str], ext_dir: Path) -> dict[str, Any]:
+    name = browser.get("name", "Firefox")
+    xpi = _build_firefox_xpi(ext_dir)
+    exe = Path(browser.get("exe", r"C:\Program Files\Mozilla Firefox\firefox.exe"))
+    dist_dir = exe.parent / "distribution"
+    policy_path = dist_dir / "policies.json"
+    install_url = xpi.resolve().as_uri()
+
+    policy_obj: dict[str, Any] = {
+        "policies": {
+            "ExtensionSettings": {
+                _FIREFOX_EXT_ID: {
+                    "installation_mode": "force_installed",
+                    "install_url": install_url,
+                    "private_browsing": True,
+                }
+            },
+            "Extensions": {"Locked": [_FIREFOX_EXT_ID]},
+            "Preferences": {
+                "xpinstall.signatures.required": {"Value": False, "Status": "locked"},
+                "extensions.autoDisableScopes": {"Value": 0, "Status": "locked"},
+            },
+        }
+    }
+    policy_json = json.dumps(policy_obj, indent=2)
+    dist_str = str(dist_dir).replace("'", "''")
+    pol_str = str(policy_path).replace("'", "''")
+    ps1 = (
+        "$ErrorActionPreference = 'Stop'\n"
+        f"New-Item -ItemType Directory -Path '{dist_str}' -Force | Out-Null\n"
+        "$pol = @'\n"
+        f"{policy_json}\n"
+        "'@\n"
+        f"[IO.File]::WriteAllText('{pol_str}', $pol, [Text.Encoding]::UTF8)\n"
+    )
+    ok, err = _run_elevated_windows_ps1(ps1)
+    if not ok:
+        return {"ok": False, "error": f"Firefox policy install failed: {err}", "path": str(ext_dir / "manifest.json")}
+    return {
+        "ok": True,
+        "auto_installed": True,
+        "path": str(ext_dir / "manifest.json"),
+        "xpi": str(xpi),
+        "message": (
+            f"Installed Firefox enterprise policy + XPI for {name} (including Private Browsing). "
+            f"Restart {name} to apply (Firefox ESR or Chrome/Brave/Edge auto-load unsigned extensions immediately)."
+        ),
+    }
 
 
 def _install_firefox_linux(browser: dict[str, str], ext_dir: Path) -> dict[str, Any]:
@@ -479,19 +577,7 @@ def install_extension_for_browser(browser: dict[str, str]) -> dict[str, Any]:
             return {"ok": False, "error": "Bundled extension-firefox folder not found."}
         if not IS_WINDOWS:
             return _install_firefox_linux(browser, ext_dir)
-        # Windows Firefox fallback: package XPI & open about:debugging
-        xpi = _build_firefox_xpi(ext_dir)
-        exe = browser.get("exe", "firefox")
-        try:
-            subprocess.Popen([exe, browser.get("ext_url", "about:debugging#/runtime/this-firefox")], creationflags=_NOWIN)
-        except Exception:
-            pass
-        return {
-            "ok": True,
-            "path": str(ext_dir / "manifest.json"),
-            "xpi": str(xpi),
-            "message": f"Packaged {xpi.name} & opened Firefox Add-on loader.",
-        }
+        return _install_firefox_windows(browser, ext_dir)
 
     ext_dir = get_chromium_ext_dir()
     if not ext_dir:

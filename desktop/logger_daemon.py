@@ -65,11 +65,17 @@ _CHROMIUM_PROCS_LINUX = {
     "opera", "microsoft-edge", "msedge",
 }
 _FIREFOX_PROCS_LINUX = {"firefox", "firefox-esr", "firefox-bin", "librewolf"}
-_UNSUPPORTED_BROWSERS_LINUX = {"tor", "tor-browser", "epiphany", "falkon", "midori"}
+_UNSUPPORTED_BROWSERS_LINUX = {
+    "tor", "tor-browser", "epiphany", "falkon", "midori",
+    "waterfox", "zen", "zen-bin", "floorp", "mullvadbrowser", "thorium",
+}
 
 _CHROMIUM_PROCS_WIN = {"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
 _FIREFOX_PROCS_WIN = {"firefox.exe", "librewolf.exe"}
-_UNSUPPORTED_BROWSERS_WIN = {"tor.exe"}
+_UNSUPPORTED_BROWSERS_WIN = {
+    "tor.exe", "waterfox.exe", "zen.exe", "arc.exe",
+    "floorp.exe", "mullvadbrowser.exe", "thorium.exe", "duckduckgo.exe",
+}
 
 # Notable shell commands / tools worth including in the daily circumvention review
 _NOTABLE_CMD_RE = re.compile(

@@ -22,6 +22,9 @@ if exist "%INSTALL_DIR%\venv\Scripts\python.exe" (
 
 schtasks /End /TN "TemperanceV2Logger" >nul 2>&1
 schtasks /Delete /TN "TemperanceV2Logger" /F >nul 2>&1
+reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "TemperanceV2Logger" /f >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*desktop.service_manager*' -or $_.CommandLine -like '*desktop.logger_daemon*' -or $_.CommandLine -like '*desktop.app_ui*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+del /F /Q "%PUBLIC%\Desktop\Temperance.lnk" >nul 2>&1
 del /F /Q "%PUBLIC%\Desktop\Temperance v2.lnk" >nul 2>&1
 rmdir /S /Q "%INSTALL_DIR%" >nul 2>&1
 
