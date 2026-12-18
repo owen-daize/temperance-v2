@@ -6,52 +6,52 @@ export const dynamic = "force-dynamic";
 
 const FAQS = [
   {
-    q: "How is Temperance different from traditional content blockers or screenshot monitors?",
-    a: "Traditional blockers rely on brittle keyword lists and constant real-time popups that interrupt normal work and encourage people to hunt for workarounds. Screenshot monitors rely on noisy local nudity detectors and upload sensitive screen images. Temperance takes a calmer, smarter approach: it quietly logs activity across Linux, Windows, and Android throughout the day, then runs one high-reasoning daily AI review in context so you and your partner receive an honest, nuanced summary.",
+    q: "How is Temperance different from regular website blockers or screenshot monitors?",
+    a: "Traditional blockers rely on strict word lists that interrupt normal work, trigger false alarms, and tempt people to look for workarounds. Screenshot monitors take and upload pictures of your screen. Temperance is simpler and calmer: it runs quietly on your computer and phone during the day, then reviews the whole day in context each evening so you and your partner get one clear, honest summary.",
   },
   {
-    q: "Are screenshots ever saved to disk or uploaded to your servers?",
-    a: "Never. When Temperance extracts text inside apps like Steam, Discord, or mobile streaming players (to see what show or game is open rather than just the app name), it captures the frame strictly in device RAM, runs offline OCR on-device (RapidOCR on desktop, ML Kit on Android), immediately discards the image, and syncs only a short text snippet.",
+    q: "Does my partner see a play-by-play of everything I did on a clean day?",
+    a: "No. Temperance is built to respect your everyday privacy. When a day has nothing concerning, your partner only receives a brief, broad summary — never a detailed story of your personal searches, work, or routine. Specific details are shared only when there is something your partner genuinely needs to know.",
   },
   {
-    q: "Do I need an AI API key to use Temperance?",
-    a: "No! Temperance works immediately out of the box using Managed Gemini AI by default. If you are a power user who wants to run on your own API key (Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, Together, Fireworks, or any public HTTPS OpenAI-compatible endpoint), you can optionally switch to BYOK under Advanced Customization in AI Policy & Memory.",
+    q: "Does Temperance ever save or upload screenshots of my screen?",
+    a: "Never. When Temperance reads on-screen text inside apps like games, chat apps, or streaming players (so it knows what show or page is open, not just the app name), it reads the text right on your device, immediately discards the image, and only saves a short text summary.",
   },
   {
-    q: "Does my partner see an in-depth story of everything I did on a clean day?",
-    a: "No. Temperance respects everyday privacy: when a day has no concerning searches, sites, or integrity issues, the daily report provides only a brief, broad high-level summary (e.g., general work, browsing, or media) instead of narrating your personal routine. Specific details are surfaced only when there is something your partner genuinely needs to know.",
+    q: "Can it tell the difference between normal browsing (health searches, news, scrolling past something) and explicit content?",
+    a: "Yes — that's the whole point. Because Temperance looks at the full context of your day (what you searched, how long you stayed, and what came before and after), even Strict mode allows medical or hygiene searches, and Moderate allows normal news and mild movie references while always flagging explicit content. It also recognizes healthy cleanup actions (like unsubscribing or deleting old files) and quick 1–5 second social-media scroll-pasts.",
   },
   {
-    q: "Can the system operator or sending email account read anyone's reports?",
-    a: "No. First, the admin operations console has zero-content access — it displays only aggregate pipeline health counts, never logs, reports, or notes. Second, every outgoing report and alert email is automatically and permanently purged from the sender's Sent Mail, All Mail, and Trash folders immediately after delivery so the sending mailbox retains zero copies.",
+    q: "What happens if I'm offline or have a really busy day?",
+    a: "Temperance keeps working even without Wi-Fi or cell service. Your device saves activity locally (even across restarts) and uploads it automatically once you're back online — catching up on missed offline time from up to 14 days back. Busy days are automatically reviewed in multiple parts so nothing gets cut off, and reports follow your local timezone. After a day is reviewed, the raw activity log is deleted automatically within 48 hours.",
   },
   {
-    q: "Can the AI tell the difference between medical/hygiene searches, news, cleanup actions, scroll-past, and explicit content?",
-    a: "Yes — that is the core design goal. Because the daily review sees full context (searches, domains, dwell times, and surrounding sessions), even Strict mode allows clinical health or intimate hygiene lookups, and Moderate allows legitimate news/court reports and mild movie innuendo while always flagging explicit nudity. The AI also distinguishes healthy recovery actions (like deleting old files or cancelling a subscription) and fleeting 1–5 second social feed scroll-pasts from clicking, searching, or lingering on explicit content.",
-  },
-  {
-    q: "What happens if Wi-Fi is off, on a very busy day, or across timezones?",
-    a: "Logging continues uninterrupted while offline: desktop stores pending events and alerts in WAL-mode SQLite, and Android persists up to 5,000 deduplicated events on disk across reboots. When connectivity returns, delayed offline events from up to 14 days back are automatically swept into your next review (unreviewed offline events are protected from the 48-hour reviewed-log purge). Reviews follow your exact local timezone (DST-aware), and high-volume days are automatically split into parallel AI review parts and merged so complete reports are never truncated.",
-  },
-  {
-    q: "Can I monitor habits other than adult content (like gambling or doomscrolling)?",
-    a: "Yes. Under AI Policy & Memory → Advanced Customization, you can toggle additional categories including Gambling & Sports Betting, Substances & Alcohol, Piracy, Compulsive Shopping / Speculative Trading, Compulsive Doomscrolling, and Extreme Violence — plus write custom watch-out prompts for personal struggle areas.",
-  },
-  {
-    q: "Can I exempt my password manager, banking app, or private work tools?",
-    a: "Yes. You can exempt any app or program from the Temperance desktop app, Android app, or Web Dashboard (Devices & Audits → Exempt Apps). Exemptions use exact per-platform app matching and skip window title capture and on-device OCR. For transparency, every added or removed exemption immediately alerts your accountability partner, and exempting a web browser or VPN is clearly highlighted as a risk.",
+    q: "Can I exclude my password manager, banking app, or private work tools?",
+    a: "Yes. You can exclude any app from the Temperance app on your computer, your Android phone, or the Web Dashboard (Devices & Audits → Exempt Apps). Excluded apps aren't read or logged. To keep everything honest, your partner gets notified whenever an app is added or removed from the list.",
   },
   {
     q: "Can two friends be accountability partners for each other?",
-    a: "Yes! Mutual (bidirectional) partnerships are supported. Even if you already have your own accountability partner, you can offer to become someone else's partner from Partner & Notifications → Become Someone Else's Partner, and switch between Personal View and Partner View anytime.",
+    a: "Yes! Two-way partnerships work seamlessly. Even if you already have a partner, you can offer to be someone else's partner too under Partner & Notifications, and switch between Personal View and Partner View anytime.",
   },
   {
-    q: "What happens if logging is stopped, killed, tampered with, or an unlogged browser is opened?",
-    a: "Temperance is voluntary — you can click End Logging anytime, and your partner receives an immediate Push and/or Email alert (queued offline if disconnected). Background services auto-start and auto-restart across Linux (systemd), Windows (Task Scheduler + Run key + windowless watchdog), and Android (WorkManager watchdog + Accessibility auto-recovery). Desktop 1-click browser setup enforces Incognito/Guest/Tor blocking policies alongside a 30-second unlogged browser guard; Android monitors app installs dynamically, flags Incognito/FLAG_SECURE browser screens, and alerts via Device Admin if uninstall protection is disabled. Switching accounts, removing a device, or changing AI/policy settings also notifies your partner.",
+    q: "What happens if Temperance is turned off, closed, or an unmonitored browser is opened?",
+    a: "Temperance is voluntary — you can pause logging anytime, and your partner is alerted right away (even if you're offline at the time, the alert sends the moment you reconnect). On computers and Android phones, Temperance starts automatically with your device, restarts itself if force-closed, blocks or flags private/incognito bypass windows, watches for newly installed bypass apps, and gives a 30-second warning before closing an unmonitored desktop browser. Switching accounts, removing a device, or changing key settings also notifies your partner.",
   },
   {
-    q: "Can I inspect the code or self-host Temperance myself?",
-    a: "Yes. Temperance v2 is 100% open-source under the MIT license. Anyone can review the code or deploy their own private instance on Vercel + Turso following SELF_HOSTING.md on GitHub.",
+    q: "Can the people running Temperance read my reports or sent emails?",
+    a: "No. Every outgoing report and alert email is automatically and permanently deleted from our sending email account right after delivery (including Sent Mail, All Mail, and Trash), so no copies sit in our inbox. On the site itself, administrators can only see basic system health numbers — never your browsing activity, reports, or notes.",
+  },
+  {
+    q: "Can I track habits other than adult content (like gambling or doomscrolling)?",
+    a: "Yes. Under AI Policy & Memory → Advanced Customization, you can turn on optional check-ins for Gambling, Substances & Alcohol, Piracy, Compulsive Shopping, Doomscrolling, and Extreme Violence — or write your own custom reminders in plain English.",
+  },
+  {
+    q: "Do I need to set up an AI account or API key?",
+    a: "No! Temperance works automatically right after you sign up. If you're a technical user who prefers to connect your own AI provider (Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, or another public HTTPS provider), that option is tucked away under Advanced Customization.",
+  },
+  {
+    q: "Is Temperance open-source? Can technical users host their own copy?",
+    a: "Yes. Temperance is 100% open-source on GitHub (MIT license). Anyone can inspect the code or follow our self-hosting guide to run their own private instance.",
   },
 ];
 

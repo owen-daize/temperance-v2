@@ -130,7 +130,7 @@ export function SiteFooter() {
           <ul style={footerList}>
             <li><Link href="/" style={footerLink}>Home</Link></li>
             <li><Link href="/#strictness" style={footerLink}>Strictness Comparison</Link></li>
-            <li><Link href="/download" style={footerLink}>Download Loggers</Link></li>
+            <li><Link href="/download" style={footerLink}>Download App</Link></li>
             <li><Link href="/dashboard" style={footerLink}>Dashboard</Link></li>
             <li><Link href="/faq" style={footerLink}>FAQ</Link></li>
           </ul>
@@ -179,8 +179,8 @@ export function SiteFooter() {
           fontSize: "0.85em",
         }}
       >
-        <span>&copy; {new Date().getFullYear()} Temperance &mdash; MIT Open-Source Accountability</span>
-        <span>Zero screenshots uploaded &middot; AES-256-GCM encrypted &middot; Auto-purged sent mail &middot; 48h raw log purge</span>
+        <span>&copy; {new Date().getFullYear()} Temperance &mdash; Open-Source Accountability</span>
+        <span>No screenshots saved &middot; Personal info scrubbed &middot; Sent emails auto-deleted &middot; Logs cleared in 48h</span>
       </div>
     </footer>
   );

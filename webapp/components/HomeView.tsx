@@ -57,9 +57,9 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
               lineHeight: 1.7,
             }}
           >
-            Temperance quietly logs activity across Linux, Windows, and Android, then runs a single
-            high-reasoning daily AI review &mdash; giving you and your accountability partner a calm,
-            nuanced daily report that builds lasting self-control.
+            Temperance runs quietly on your computer and phone, then sends you and someone you trust
+            one clear, honest daily summary &mdash; helping you build lasting self-control without
+            constant popups or false alarms.
           </p>
           <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
             {isLoggedIn ? (
@@ -72,11 +72,11 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
               </Link>
             )}
             <Link href="/download" style={secondaryBtn}>
-              Download Loggers
+              Download the App
             </Link>
           </div>
           <p style={{ marginTop: 16, fontSize: "0.9em", color: "var(--hero-subtle)" }}>
-            Works out of the box with Managed Gemini AI &mdash; zero API setup required (optional BYOK in Advanced).
+            Free to start &middot; Works right out of the box &middot; Nothing technical to configure.
           </p>
         </div>
 
@@ -110,7 +110,8 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
           How to Get Started
         </h2>
         <p style={{ textAlign: "center", color: "var(--text-muted)", maxWidth: 620, margin: "0 auto 42px", fontSize: "1.05em", lineHeight: 1.65 }}>
-          No technical setup or API keys required. Start with smart defaults and customize only if you want to.
+          Built for everyday people. Everything works with sensible defaults, and you can adjust
+          settings anytime later if you want.
         </p>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 18 }}>
@@ -118,22 +119,22 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
             {
               step: "Step 1",
               title: "Create Your Account",
-              body: "Sign up in 30 seconds. Managed Gemini AI and Moderate review standards are pre-configured automatically.",
+              body: "Sign up in 30 seconds. Balanced daily reviews are turned on automatically.",
             },
             {
               step: "Step 2",
-              title: "Connect a Partner",
-              body: "Invite someone you trust — or offer to be their partner too. Mutual two-way partnerships work seamlessly.",
+              title: "Invite Someone You Trust",
+              body: "Connect with a friend, spouse, or accountability partner — and you can be theirs too.",
             },
             {
               step: "Step 3",
-              title: "Install the Logger",
-              body: "Install the lightweight Linux, Windows, or Android logger, sign in once, and run the optional First-Time Readiness Audit.",
+              title: "Install on Your Devices",
+              body: "Install the lightweight app on your Windows PC, Linux PC, or Android phone and sign in once.",
             },
             {
               step: "Step 4",
-              title: "One Calm Daily Report",
-              body: "Each evening, Temperance reviews the full day in context and delivers a shared report via Email and/or Push.",
+              title: "Get One Daily Summary",
+              body: "Each evening, you and your partner receive a calm summary — brief on clean days, honest when something needs a talk.",
             },
           ].map((s) => (
             <div
@@ -171,14 +172,15 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
           }}
         >
           <div style={{ fontSize: "0.8em", letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--gold)", marginBottom: 6 }}>
-            Context-Aware AI Standards
+            Smart Context, Fewer False Alarms
           </div>
           <h2 style={{ margin: "0 0 10px", fontSize: "1.8em", fontWeight: 400 }}>
-            Strict, Moderate, or Loose &mdash; You Choose the Standard
+            Strict, Moderate, or Loose &mdash; You Pick the Standard
           </h2>
           <p style={{ margin: "0 0 8px", color: "var(--text-muted)", lineHeight: 1.6, maxWidth: 740 }}>
-            Keyword filters can&apos;t tell the difference between an intimate hygiene lookup, a news
-            article, a movie, and explicit pornography. Temperance reads the whole day in context.
+            Old-school filters can&apos;t tell the difference between a health search, a news
+            article, a movie, and explicit pornography. Temperance looks at the full context of your
+            day so normal life doesn&apos;t trigger false alarms.
           </p>
           <StrictnessComparison />
         </div>
@@ -187,45 +189,45 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
       {/* ── Core Architecture Pillars ──────────────────────── */}
       <section style={{ padding: "24px 24px 64px", maxWidth: 1080, margin: "0 auto", width: "100%" }}>
         <div style={{ textAlign: "center", fontSize: "0.82em", letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--gold)", marginBottom: 8 }}>
-          A Simpler, Smarter Model
+          Simple, Honest Accountability
         </div>
         <h2 style={{ textAlign: "center", fontSize: "2.1em", margin: "0 0 14px", fontWeight: 400 }}>
           Built for Long-Term Self-Control
         </h2>
         <p style={{ textAlign: "center", color: "var(--text-muted)", maxWidth: 620, margin: "0 auto 44px", fontSize: "1.05em", lineHeight: 1.65 }}>
-          Instead of brittle real-time walls that break normal work and train workarounds,
-          Temperance pairs lightweight daily logging with one thoughtful end-of-day review.
+          Instead of frustrating blocks that interrupt normal work and tempt you to find
+          workarounds, Temperance stays quiet all day and gives you one honest check-in each night.
         </p>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 22 }}>
           <PillarCard
             num="01"
-            title="Quiet Cross-Device Logging"
+            title="Runs Quietly in the Background"
             items={[
-              "Auto-starting, auto-restarting loggers on Linux (systemd), Windows (Task Scheduler + watchdog), and Android (WorkManager + Accessibility recovery)",
-              "Browser activity, searches, window sessions, plus multi-monitor & mobile on-device OCR (zero screenshots uploaded)",
-              "Circumvention safeguards: Chromium Incognito/Guest/Tor policies, 30s unlogged browser guard, Android FLAG_SECURE & app-install alerts, and offline-queued tamper alerts",
-              "Exact per-platform app exemptions for password managers & work tools — every change immediately notifies your partner",
+              "Works on Windows, Linux, and Android without popups, broken sites, or interruptions",
+              "Starts automatically with your device and restarts itself if closed or interrupted",
+              "Alerts your partner if it's paused, turned off, or if you use a private or unmonitored browser",
+              "Exclude private apps like banking or password managers — your partner is notified of any changes",
             ]}
           />
           <PillarCard
             num="02"
-            title="One High-Reasoning Daily Review"
+            title="Respects Your Privacy on Clean Days"
             items={[
-              "Clean-day privacy: when there are no concerns, reports stay brief and high-level — never an invasive personal story",
-              "Timezone-accurate full-day reviews with automatic multi-part splitting on busy days so nothing is ever truncated",
-              "Distinguishes clinical/hygiene lookups, news, fleeting scroll-past, and cleanup actions from intentional engagement",
-              "Offline-safe buffering (14-day catch-up); reviewed raw logs auto-purge in 48h while daily reports stay in Recent Days",
+              "When nothing concerning happened, your partner just gets a brief, high-level note — never a play-by-play of your day",
+              "Tells the difference between health searches, news, accidental scroll-past, and intentional viewing",
+              "Catches up automatically after offline time and handles busy days completely without cutting off",
+              "Optional check-ins for other habits too, like gambling, doomscrolling, or personal goals",
             ]}
           />
           <PillarCard
             num="03"
-            title="Shared Report & Partner Memory"
+            title="Made for Real Conversations"
             items={[
-              "Delivered via Email and/or Web Push — outgoing emails are permanently purged from the sender's mailbox right after delivery",
-              "Users can add honest context notes directly on any flagged item; partners can click 'Legitimate Use — Teach AI'",
-              "Transparent accountability: pausing, switching accounts, removing devices, or changing AI/policy settings alerts your partner",
-              "Works immediately with Managed Gemini AI — or optionally plug in your own API key (9+ cloud providers) in Advanced settings",
+              "Delivered every evening by email or notification to both you and your partner",
+              "Add a quick note on any flagged item to explain what happened in your own words",
+              "Your partner can mark safe work or personal sites as okay so they aren't flagged again",
+              "Works out of the box — with optional advanced settings tucked away for power users",
             ]}
           />
         </div>
@@ -242,21 +244,22 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
         <div style={{ maxWidth: 1080, margin: "0 auto" }}>
           <div style={{ textAlign: "center", marginBottom: 32 }}>
             <div style={{ fontSize: "0.8em", letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--gold)", marginBottom: 8 }}>
-              Privacy &amp; Transparency by Architecture
+              Privacy &amp; Trust
             </div>
             <h2 style={{ margin: "0 0 10px", fontSize: "1.9em", fontWeight: 400 }}>
-              Built to Be Trusted &mdash; and Verified
+              Built to Be Trusted &mdash; Not Creepy
             </h2>
             <p style={{ margin: "0 auto", maxWidth: 620, color: "rgba(255,255,255,0.7)", lineHeight: 1.6 }}>
-              Every line of Temperance v2 is MIT open-source. Audit it yourself, or self-host your own instance.
+              Accountability shouldn&apos;t feel like surveillance. Temperance is designed to protect
+              your everyday privacy and is 100% open-source.
             </p>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 16 }}>
             {[
-              { title: "Zero Screenshots Uploaded", body: "In-app OCR runs strictly in memory on your device; only short text snippets are synced." },
-              { title: "Clean-Day Privacy & 48h Purge", body: "Clean days get only a broad summary; PII is scrubbed and reviewed raw logs auto-purge within 48h." },
-              { title: "Zero-Content Admin & Sent Purge", body: "Sent report emails are permanently wiped from the sender's mailbox immediately; admins never see user logs or reports." },
-              { title: "100% Open-Source (MIT)", body: "Inspect the desktop, extension, Android, and webapp code on GitHub or deploy your own." },
+              { title: "No Screenshots Saved", body: "Temperance never saves pictures of your screen or uploads images to any server." },
+              { title: "Clean Days Stay Brief", body: "Personal details like emails and card numbers are removed automatically, and daily activity logs are cleared within 48 hours." },
+              { title: "Sent Emails Auto-Deleted", body: "Report emails are permanently deleted from our sending mailbox right after delivery — nobody else can read your reports." },
+              { title: "Free & Open-Source", body: "The full code is public on GitHub so anyone can verify how it works or run their own private copy." },
             ].map((t) => (
               <div
                 key={t.title}

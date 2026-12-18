@@ -878,8 +878,8 @@ export default function DashboardClient({
           const steps = [
             {
               done: true,
-              title: "1. Account & Managed Gemini AI Ready",
-              desc: "Gemini daily review is active by default — zero API key setup needed.",
+              title: "1. Account Ready",
+              desc: "Daily reviews are ready out of the box — nothing technical to set up.",
               actionLabel: null as string | null,
               onAction: () => {},
             },
@@ -894,12 +894,12 @@ export default function DashboardClient({
             },
             {
               done: devices.length > 0,
-              title: "3. Install & Link Your First Device",
+              title: "3. Install on Your First Device",
               desc:
                 devices.length > 0
-                  ? `${devices.length} device(s) linked.`
-                  : "Download the lightweight Linux, Windows, or Android logger and sign in once.",
-              actionLabel: devices.length > 0 ? null : "Download Logger",
+                  ? `${devices.length} device(s) connected.`
+                  : "Download the Windows, Linux, or Android app and sign in once.",
+              actionLabel: devices.length > 0 ? null : "Download App",
               onAction: () => router.push("/download"),
             },
             {
@@ -1020,7 +1020,7 @@ export default function DashboardClient({
                   Daily Accountability Reports
                 </h1>
                 <p style={{ margin: "4px 0 0", color: "var(--text-muted)", fontSize: "0.95em" }}>
-                  One high-reasoning daily review across all devices &middot; Active tier:{" "}
+                  One calm daily summary across all your devices &middot; Standard:{" "}
                   <strong style={{ textTransform: "capitalize" }}>
                     {policy?.strictness_level || "moderate"}
                   </strong>

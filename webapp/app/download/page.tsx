@@ -17,48 +17,24 @@ export default async function DownloadPage() {
       <main style={{ flex: 1, maxWidth: 920, width: "100%", margin: "0 auto", padding: "40px 24px 72px" }}>
         <div style={{ textAlign: "center", marginBottom: 36 }}>
           <h1 style={{ fontSize: "2.2em", margin: "0 0 10px", fontWeight: 400 }}>
-            Download Temperance v2 Loggers
+            Download Temperance
           </h1>
           <p style={{ color: "var(--text-muted)", fontSize: "1.06em", maxWidth: 620, margin: "0 auto", lineHeight: 1.6 }}>
-            Install the lightweight daily logger on your Linux PC, Windows PC, or Android phone, then
-            sign in with your Temperance account to link the device and run the optional First-Time
-            Readiness Audit.
+            Install the app on your computer or Android phone, sign in once, and Temperance runs
+            quietly in the background from then on.
           </p>
           <div style={{ marginTop: 20, display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
             <a href={APK_URL} style={goldBtn}>
-              &#11015; Download Android APK (v2.1.0)
+              &#11015; Android App (v2.1.0)
             </a>
             <a href={ZIP_URL} style={outlineBtn}>
-              &#11015; Desktop Package (.zip)
+              &#11015; Windows / Linux Package (.zip)
             </a>
             <a href={REPO_URL} target="_blank" rel="noreferrer" style={outlineBtn}>
               GitHub Repo
             </a>
           </div>
         </div>
-
-        {/* Linux */}
-        <section style={cardStyle}>
-          <div style={cardHeader}>
-            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Linux (Ubuntu, Mint, Debian, Pop!_OS)</h2>
-            <span style={badgeOk}>v2.1.0 Ready</span>
-          </div>
-          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Installs an auto-starting, auto-restarting <code>systemd</code> daily logger daemon
-            running under your user account (with multi-monitor &amp; Wayland on-device OCR,
-            offline-queued tamper alerts, 30-second unlogged browser guard, pure-Python CRX3 browser
-            policy installer, and a <strong>Temperance</strong> app-menu launcher).
-          </p>
-          <pre style={codeBlock}>
-{`git clone https://github.com/owen-daize/temperance-v2.git
-cd temperance-v2
-sudo bash desktop/install_linux.sh`}
-          </pre>
-          <p style={{ fontSize: "0.9em", color: "var(--text-muted)", marginBottom: 0 }}>
-            Then open <strong>Temperance</strong> from your application menu, click{" "}
-            <strong>Sign In &amp; Link Device</strong>, and load the browser extension below.
-          </p>
-        </section>
 
         {/* Windows */}
         <section style={cardStyle}>
@@ -67,108 +43,131 @@ sudo bash desktop/install_linux.sh`}
             <span style={badgeOk}>v2.1.0 Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Uses the exact same unified Python logger &amp; UI as Linux, installed into{" "}
-            <code>%ProgramData%\TemperanceV2</code> with an interactive-session Task Scheduler task
-            (<code>RestartOnFailure</code>), Run-key backup, windowless watchdog, pure-Python CRX3
-            signing (no OpenSSL required), and all-users Start Menu + Desktop shortcuts.
+            Starts automatically whenever you turn on your PC, restarts itself if closed, and adds a{" "}
+            <strong>Temperance</strong> shortcut to your Start Menu and Desktop.
           </p>
-          <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20 }}>
+          <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 0 }}>
             <li>
-              Download and extract the{" "}
+              Download and unzip the{" "}
               <a href={ZIP_URL} style={{ color: "var(--gold)" }}>
-                Temperance v2 ZIP package
+                Temperance Desktop Package
               </a>{" "}
-              (requires Python 3.10+ on PATH).
+              (requires{" "}
+              <a href="https://www.python.org/downloads/" target="_blank" rel="noreferrer" style={{ color: "var(--gold)" }}>
+                Python 3.10+
+              </a>{" "}
+              installed).
             </li>
             <li>
-              Right-click <code>desktop\install_windows.bat</code> &rarr;{" "}
-              <strong>Run as Administrator</strong>.
+              Open the <code>desktop</code> folder, right-click <code>install_windows.bat</code>,
+              and choose <strong>Run as Administrator</strong>.
             </li>
             <li>
-              Open the <strong>Temperance</strong> shortcut on your Desktop or Start Menu to sign
-              in, link your device, and run the First-Time Readiness Audit.
+              Open <strong>Temperance</strong> from your Start Menu or Desktop, sign in, and click
+              your browser inside the app to finish setup.
             </li>
           </ol>
-        </section>
-
-        {/* Passive Browser Extensions */}
-        <section style={cardStyle}>
-          <div style={cardHeader}>
-            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Passive Browser Extensions (Desktop)</h2>
-            <span style={badgeInfo}>Required for Desktop Browsers</span>
-          </div>
-          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Lightweight v2.1.0 passive loggers with session persistence across browser sleep,
-            zero blocking overlays, zero real-time AI calls, and automatic snippet skipping on
-            banking and password-manager sites.
-          </p>
-          <ul style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 0 }}>
-            <li>
-              <strong>1-Click Install (Recommended):</strong> Open the{" "}
-              <strong>Temperance</strong> desktop app and click any detected browser (<strong>Chrome</strong>,{" "}
-              <strong>Brave</strong>, <strong>Edge</strong>, <strong>Vivaldi</strong>,{" "}
-              <strong>Opera</strong>, or <strong>Firefox</strong>) — it packs a locally signed
-              CRX3/XPI, installs the managed browser policy, and enforces Incognito/Guest/Tor
-              anti-bypass rules automatically.
-            </li>
-            <li>
-              <strong>Manual Fallback (Chromium):</strong> Open <code>chrome://extensions</code>{" "}
-              &rarr; enable <em>Developer mode</em> &rarr; <strong>Load unpacked</strong> &rarr;
-              select <code>extension-chromium/</code> (also enable <em>Allow in Incognito</em> on
-              personal Windows PCs where Chrome ignores local enterprise policies).
-            </li>
-            <li>
-              <strong>Manual Fallback (Firefox):</strong> Standard Firefox Release requires
-              Mozilla-signed add-ons; use <strong>Firefox ESR</strong> for permanent local policy
-              installs, or load <code>extension-firefox/manifest.json</code> via{" "}
-              <code>about:debugging</code>.
-            </li>
-          </ul>
         </section>
 
         {/* Android */}
         <section style={cardStyle}>
           <div style={cardHeader}>
-            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Android (8.0+ / On-Device OCR on 11+)</h2>
-            <span style={badgeOk}>v2.1.0 APK Ready</span>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Android (Phone &amp; Tablet)</h2>
+            <span style={badgeOk}>v2.1.0 Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Uses Android&apos;s Accessibility Service + offline on-device ML Kit OCR (with zero
-            uploaded screenshots), WorkManager watchdog &amp; Accessibility auto-recovery, dynamic
-            app-install monitoring, <code>FLAG_SECURE</code> Incognito browser detection, persistent
-            offline queuing &amp; exemptions, dwell-time tracking, Device Admin v2 alerts, and
-            built-in OTA updates.
+            Runs quietly in the background across your browsers and apps (never saving or uploading
+            screenshots), stays alive automatically, catches up after offline time, and alerts your
+            partner if uninstalled or bypassed.
           </p>
           <div style={{ margin: "16px 0" }}>
             <a href={APK_URL} style={goldBtn}>
-              &#11015; Download Temperance Android APK (v2.1.0)
+              &#11015; Download Temperance for Android (v2.1.0)
             </a>
           </div>
           <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 12 }}>
-            <li>Download and tap <code>temperance-v2.apk</code> on your Android phone to install.</li>
+            <li>Download and tap <code>temperance-v2.apk</code> on your phone to install.</li>
             <li>
-              Open <strong>Temperance &rarr; Setup</strong>, sign in or create an account, then tap{" "}
-              <strong>Enable Accessibility</strong> and tap Temperance once (triggers Android&apos;s{" "}
-              <em>Restricted setting</em> dialog &rarr; tap OK).
+              Open <strong>Temperance &rarr; Setup</strong> and sign in (or create an account).
             </li>
             <li>
-              Return to Setup, tap <strong>Open App Info</strong> &rarr; tap the top-right{" "}
-              <strong>&#8942; menu</strong> &rarr; <strong>Allow restricted settings</strong>, then
-              go back to Accessibility and turn Temperance on.
+              Tap <strong>Enable Accessibility</strong> and tap Temperance once. If Android shows a{" "}
+              <em>Restricted setting</em> popup, tap OK, come back to Setup, tap{" "}
+              <strong>Open App Info &rarr; &#8942; menu (top right) &rarr; Allow restricted settings</strong>,
+              then turn Temperance on in Accessibility.
             </li>
             <li>
-              Grant <strong>Usage Access</strong>, <strong>Unrestricted Battery</strong>, and
+              Turn on <strong>Usage Access</strong>, <strong>Unrestricted Battery</strong>, and
               optional <strong>Uninstall Protection</strong>.
             </li>
           </ol>
-          <p style={{ fontSize: "0.86em", color: "var(--text-muted)", marginBottom: 0 }}>
-            Prefer building from source? Run <code>cd android &amp;&amp; ./gradlew :app:assembleRelease</code>{" "}
-            (or <code>:app:assembleDebug</code> for local testing) from the{" "}
-            <a href={REPO_URL} target="_blank" rel="noreferrer" style={{ color: "var(--gold)" }}>
-              open-source GitHub repo
-            </a>
-            .
+          <details style={{ fontSize: "0.88em", color: "var(--text-muted)" }}>
+            <summary style={{ cursor: "pointer", color: "var(--gold)" }}>
+              For developers: build Android from source
+            </summary>
+            <p style={{ margin: "8px 0 0", lineHeight: 1.55 }}>
+              Run <code>cd android &amp;&amp; ./gradlew :app:assembleRelease</code> (or{" "}
+              <code>:app:assembleDebug</code> for local testing) from the{" "}
+              <a href={REPO_URL} target="_blank" rel="noreferrer" style={{ color: "var(--gold)" }}>
+                GitHub repository
+              </a>
+              .
+            </p>
+          </details>
+        </section>
+
+        {/* Linux */}
+        <section style={cardStyle}>
+          <div style={cardHeader}>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Linux (Ubuntu, Mint, Debian, Pop!_OS)</h2>
+            <span style={badgeOk}>v2.1.0 Ready</span>
+          </div>
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
+            Installs an automatic background service under your user account and adds{" "}
+            <strong>Temperance</strong> to your application menu.
           </p>
+          <pre style={codeBlock}>
+{`git clone https://github.com/owen-daize/temperance-v2.git
+cd temperance-v2
+sudo bash desktop/install_linux.sh`}
+          </pre>
+          <p style={{ fontSize: "0.9em", color: "var(--text-muted)", marginBottom: 0 }}>
+            Then open <strong>Temperance</strong> from your app menu, sign in, and click your
+            browser inside the app to enable browser tracking.
+          </p>
+        </section>
+
+        {/* Browser Add-on */}
+        <section style={cardStyle}>
+          <div style={cardHeader}>
+            <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Browser Add-on (Windows &amp; Linux)</h2>
+            <span style={badgeInfo}>1-Click Inside the App</span>
+          </div>
+          <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
+            After installing Temperance on your computer, open the <strong>Temperance</strong> app
+            and click your browser (<strong>Chrome</strong>, <strong>Brave</strong>,{" "}
+            <strong>Edge</strong>, <strong>Vivaldi</strong>, <strong>Opera</strong>, or{" "}
+            <strong>Firefox</strong>). It installs automatically and turns off private/incognito
+            bypass modes — with zero popups or slowdowns.
+          </p>
+          <details style={{ fontSize: "0.88em", color: "var(--text-muted)" }}>
+            <summary style={{ cursor: "pointer", color: "var(--gold)" }}>
+              Manual browser setup &amp; Firefox notes (if 1-click setup needs help)
+            </summary>
+            <ul style={{ lineHeight: 1.75, paddingLeft: 20, margin: "8px 0 0" }}>
+              <li>
+                <strong>Chrome / Brave / Edge:</strong> Open <code>chrome://extensions</code> &rarr;
+                turn on <em>Developer mode</em> &rarr; click <strong>Load unpacked</strong> &rarr;
+                select the <code>extension-chromium</code> folder (and turn on{" "}
+                <em>Allow in Incognito</em> if prompted).
+              </li>
+              <li>
+                <strong>Firefox:</strong> Standard Firefox requires Mozilla-signed add-ons; use{" "}
+                <strong>Firefox ESR</strong> for permanent automatic setup, or load{" "}
+                <code>extension-firefox/manifest.json</code> from <code>about:debugging</code>.
+              </li>
+            </ul>
+          </details>
         </section>
       </main>
       <SiteFooter />
