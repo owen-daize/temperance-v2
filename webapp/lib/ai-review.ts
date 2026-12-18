@@ -151,7 +151,7 @@ export const BYOK_PROVIDERS: ProviderCatalogEntry[] = [
   },
   {
     id: "custom",
-    label: "Custom OpenAI-Compatible (Ollama / Together / Fireworks / vLLM)",
+    label: "Custom OpenAI-Compatible (Together / Fireworks / Public HTTPS Endpoint)",
     defaultModel: "",
     requiresBaseUrl: true,
     models: [],

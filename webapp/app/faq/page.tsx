@@ -15,15 +15,23 @@ const FAQS = [
   },
   {
     q: "Do I need an AI API key to use Temperance?",
-    a: "No! Temperance works immediately out of the box using Managed Gemini AI by default. If you are a power user who wants to run on your own API key (Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, or local Ollama/vLLM), you can optionally switch to BYOK under Advanced Customization in AI Policy & Memory.",
+    a: "No! Temperance works immediately out of the box using Managed Gemini AI by default. If you are a power user who wants to run on your own API key (Gemini, Claude, OpenAI, Grok, DeepSeek, Mistral, OpenRouter, Groq, Together, Fireworks, or any public HTTPS OpenAI-compatible endpoint), you can optionally switch to BYOK under Advanced Customization in AI Policy & Memory.",
+  },
+  {
+    q: "Does my partner see an in-depth story of everything I did on a clean day?",
+    a: "No. Temperance respects everyday privacy: when a day has no concerning searches, sites, or integrity issues, the daily report provides only a brief, broad high-level summary (e.g., general work, browsing, or media) instead of narrating your personal routine. Specific details are surfaced only when there is something your partner genuinely needs to know.",
+  },
+  {
+    q: "Can the system operator or sending email account read anyone's reports?",
+    a: "No. First, the admin operations console has zero-content access — it displays only aggregate pipeline health counts, never logs, reports, or notes. Second, every outgoing report and alert email is automatically and permanently purged from the sender's Sent Mail, All Mail, and Trash folders immediately after delivery so the sending mailbox retains zero copies.",
   },
   {
     q: "Can the AI tell the difference between medical/hygiene searches, news, cleanup actions, scroll-past, and explicit content?",
-    a: "Yes — that is the core design goal. Because the daily review sees full context (searches, domains, dwell times, and surrounding sessions), even Strict mode allows clinical health or intimate hygiene lookups, and Moderate allows legitimate news/court reports and mild movie innuendo while always flagging explicit nudity. The AI also considers what you are doing — distinguishing healthy recovery actions (like deleting old files or cancelling a subscription) and fleeting 1–5 second social feed scroll-pasts from clicking, searching, or lingering on explicit content.",
+    a: "Yes — that is the core design goal. Because the daily review sees full context (searches, domains, dwell times, and surrounding sessions), even Strict mode allows clinical health or intimate hygiene lookups, and Moderate allows legitimate news/court reports and mild movie innuendo while always flagging explicit nudity. The AI also distinguishes healthy recovery actions (like deleting old files or cancelling a subscription) and fleeting 1–5 second social feed scroll-pasts from clicking, searching, or lingering on explicit content.",
   },
   {
-    q: "What happens if Wi-Fi is off, and how long are raw logs and reports stored?",
-    a: "Logging continues uninterrupted while offline. Desktop stores pending events in local SQLite and Android persists up to 5,000 deduplicated events on disk (surviving reboots). The moment connectivity returns, devices flush their backlog and delete uploaded rows locally; the next daily review automatically sweeps in delayed offline events from up to 14 days back. On the server, raw events are AES-256-GCM encrypted and purged within 24–48 hours after review, while your distilled daily reports stay viewable in Recent Days on your Dashboard.",
+    q: "What happens if Wi-Fi is off, on a very busy day, or across timezones?",
+    a: "Logging continues uninterrupted while offline: desktop stores pending events and alerts in WAL-mode SQLite, and Android persists up to 5,000 deduplicated events on disk across reboots. When connectivity returns, delayed offline events from up to 14 days back are automatically swept into your next review (unreviewed offline events are protected from the 48-hour reviewed-log purge). Reviews follow your exact local timezone (DST-aware), and high-volume days are automatically split into parallel AI review parts and merged so complete reports are never truncated.",
   },
   {
     q: "Can I monitor habits other than adult content (like gambling or doomscrolling)?",
@@ -31,15 +39,15 @@ const FAQS = [
   },
   {
     q: "Can I exempt my password manager, banking app, or private work tools?",
-    a: "Yes. You can exempt any app or program from the Temperance desktop app, Android app, or Web Dashboard (Devices & Audits → Exempt Apps). Exempted apps skip window title capture and on-device OCR. For transparency, every added or removed exemption immediately alerts your accountability partner, and exempting a web browser or VPN is clearly highlighted as a risk.",
+    a: "Yes. You can exempt any app or program from the Temperance desktop app, Android app, or Web Dashboard (Devices & Audits → Exempt Apps). Exemptions use exact per-platform app matching and skip window title capture and on-device OCR. For transparency, every added or removed exemption immediately alerts your accountability partner, and exempting a web browser or VPN is clearly highlighted as a risk.",
   },
   {
     q: "Can two friends be accountability partners for each other?",
     a: "Yes! Mutual (bidirectional) partnerships are supported. Even if you already have your own accountability partner, you can offer to become someone else's partner from Partner & Notifications → Become Someone Else's Partner, and switch between Personal View and Partner View anytime.",
   },
   {
-    q: "What happens if logging is stopped, killed, or an unlogged browser is opened?",
-    a: "Temperance is voluntary — you can click End Logging anytime, and your partner receives an immediate Push and/or Email alert. On desktop, an auto-restarting service detects forced kills (tamper alerts), and an unlogged browser guard gives a 30-second warning grace period before closing a browser running without the passive logging extension.",
+    q: "What happens if logging is stopped, killed, tampered with, or an unlogged browser is opened?",
+    a: "Temperance is voluntary — you can click End Logging anytime, and your partner receives an immediate Push and/or Email alert (queued offline if disconnected). Background services auto-start and auto-restart across Linux (systemd), Windows (Task Scheduler + Run key + windowless watchdog), and Android (WorkManager watchdog + Accessibility auto-recovery). Desktop 1-click browser setup enforces Incognito/Guest/Tor blocking policies alongside a 30-second unlogged browser guard; Android monitors app installs dynamically, flags Incognito/FLAG_SECURE browser screens, and alerts via Device Admin if uninstall protection is disabled. Switching accounts, removing a device, or changing AI/policy settings also notifies your partner.",
   },
   {
     q: "Can I inspect the code or self-host Temperance myself?",

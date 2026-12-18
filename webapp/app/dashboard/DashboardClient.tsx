@@ -1712,11 +1712,11 @@ export default function DashboardClient({
 
                             {activeProv?.requiresBaseUrl && (
                               <div>
-                                <label style={labelStyle}>OpenAI-Compatible Base URL</label>
+                                <label style={labelStyle}>OpenAI-Compatible Base URL (Public HTTPS)</label>
                                 <input
                                   value={policy.byok_base_url || ""}
                                   onChange={(e) => setPolicy({ ...policy, byok_base_url: e.target.value })}
-                                  placeholder="https://api.together.xyz/v1 or http://host:11434/v1"
+                                  placeholder="https://api.together.xyz/v1 or https://api.fireworks.ai/inference/v1"
                                   style={inputStyle}
                                 />
                               </div>
@@ -1727,8 +1727,6 @@ export default function DashboardClient({
                                 API Key{" "}
                                 {policy.has_byok_api_key
                                   ? "(saved — enter new key to replace)"
-                                  : activeProv?.requiresBaseUrl
-                                  ? "(optional for local Ollama)"
                                   : ""}
                               </label>
                               <input

@@ -180,7 +180,7 @@ export function SiteFooter() {
         }}
       >
         <span>&copy; {new Date().getFullYear()} Temperance &mdash; MIT Open-Source Accountability</span>
-        <span>Zero screenshots uploaded &middot; AES-256-GCM encrypted &middot; 48h raw log purge</span>
+        <span>Zero screenshots uploaded &middot; AES-256-GCM encrypted &middot; Auto-purged sent mail &middot; 48h raw log purge</span>
       </div>
     </footer>
   );

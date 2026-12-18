@@ -44,9 +44,10 @@ export default async function DownloadPage() {
             <span style={badgeOk}>v2.1.0 Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Installs the hardened <code>systemd</code> daily logger daemon (with on-device in-app OCR
-            for Steam, Discord, media players &amp; PDFs), the 30-second unlogged browser guard, and
-            the minimal desktop status UI.
+            Installs an auto-starting, auto-restarting <code>systemd</code> daily logger daemon
+            running under your user account (with multi-monitor &amp; Wayland on-device OCR,
+            offline-queued tamper alerts, 30-second unlogged browser guard, pure-Python CRX3 browser
+            policy installer, and a <strong>Temperance</strong> app-menu launcher).
           </p>
           <pre style={codeBlock}>
 {`git clone https://github.com/owen-daize/temperance-v2.git
@@ -67,8 +68,9 @@ sudo bash desktop/install_linux.sh`}
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
             Uses the exact same unified Python logger &amp; UI as Linux, installed into{" "}
-            <code>%ProgramData%\TemperanceV2</code> with an interactive-session auto-start Task
-            Scheduler service (required for window titles and in-app OCR) and a Desktop shortcut.
+            <code>%ProgramData%\TemperanceV2</code> with an interactive-session Task Scheduler task
+            (<code>RestartOnFailure</code>), Run-key backup, windowless watchdog, pure-Python CRX3
+            signing (no OpenSSL required), and all-users Start Menu + Desktop shortcuts.
           </p>
           <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20 }}>
             <li>
@@ -96,15 +98,18 @@ sudo bash desktop/install_linux.sh`}
             <span style={badgeInfo}>Required for Desktop Browsers</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Lightweight v2.0.0 passive loggers — zero blocking overlays, zero real-time AI calls, and
-            automatic snippet skipping on banking and password-manager sites.
+            Lightweight v2.1.0 passive loggers with session persistence across browser sleep,
+            zero blocking overlays, zero real-time AI calls, and automatic snippet skipping on
+            banking and password-manager sites.
           </p>
           <ul style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 0 }}>
             <li>
               <strong>1-Click Install (Recommended):</strong> Open the{" "}
-              <strong>Temperance</strong> desktop app and click <strong>+ Chrome</strong>,{" "}
-              <strong>+ Brave</strong>, <strong>+ Edge</strong>, or <strong>+ Firefox</strong> —
-              it packs a signed local CRX3/XPI and installs the browser policy automatically.
+              <strong>Temperance</strong> desktop app and click any detected browser (<strong>Chrome</strong>,{" "}
+              <strong>Brave</strong>, <strong>Edge</strong>, <strong>Vivaldi</strong>,{" "}
+              <strong>Opera</strong>, or <strong>Firefox</strong>) — it packs a locally signed
+              CRX3/XPI, installs the managed browser policy, and enforces Incognito/Guest/Tor
+              anti-bypass rules automatically.
             </li>
             <li>
               <strong>Manual Fallback (Chromium):</strong> Open <code>chrome://extensions</code>{" "}
@@ -128,10 +133,11 @@ sudo bash desktop/install_linux.sh`}
             <span style={badgeOk}>v2.1.0 APK Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
-            Uses Android&apos;s Accessibility Service + offline on-device ML Kit OCR (sees inside
-            browsers, streaming apps, and feeds with zero uploaded screenshots), persistent offline
-            queuing, dwell-time tracking, A&ndash;Z Exempt Apps, Device Admin uninstall protection,
-            and built-in OTA updates.
+            Uses Android&apos;s Accessibility Service + offline on-device ML Kit OCR (with zero
+            uploaded screenshots), WorkManager watchdog &amp; Accessibility auto-recovery, dynamic
+            app-install monitoring, <code>FLAG_SECURE</code> Incognito browser detection, persistent
+            offline queuing &amp; exemptions, dwell-time tracking, Device Admin v2 alerts, and
+            built-in OTA updates.
           </p>
           <div style={{ margin: "16px 0" }}>
             <a href={APK_URL} style={goldBtn}>

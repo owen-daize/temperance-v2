@@ -202,30 +202,30 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
             num="01"
             title="Quiet Cross-Device Logging"
             items={[
-              "Lightweight Linux, Windows, and Android loggers with zero real-time AI interruptions",
-              "Browser activity, searches, window sessions, plus on-device OCR for Steam, Discord, and mobile media apps",
-              "Anti-circumvention safeguards: hardened service, 30s unlogged browser guard, and immediate alert if logging is stopped",
-              "App exemptions supported for password managers & work tools — every exemption notifies your partner immediately",
+              "Auto-starting, auto-restarting loggers on Linux (systemd), Windows (Task Scheduler + watchdog), and Android (WorkManager + Accessibility recovery)",
+              "Browser activity, searches, window sessions, plus multi-monitor & mobile on-device OCR (zero screenshots uploaded)",
+              "Circumvention safeguards: Chromium Incognito/Guest/Tor policies, 30s unlogged browser guard, Android FLAG_SECURE & app-install alerts, and offline-queued tamper alerts",
+              "Exact per-platform app exemptions for password managers & work tools — every change immediately notifies your partner",
             ]}
           />
           <PillarCard
             num="02"
             title="One High-Reasoning Daily Review"
             items={[
-              "Reviews the full day in context — distinguishing hygiene lookups, news, brief feed scroll-past, cleanup/unsubscribing, and explicit intent",
-              "Optional categories beyond adult content: gambling, substances, compulsive shopping, doomscrolling, and custom watch-outs",
-              "Three distinct buckets: High-Confidence Flags, Worth Discussing, and Integrity / Potential Circumvention",
-              "Offline-safe buffering (up to 14-day catch-up); raw logs auto-purge 24–48h after review while daily reports stay in Recent Days",
+              "Clean-day privacy: when there are no concerns, reports stay brief and high-level — never an invasive personal story",
+              "Timezone-accurate full-day reviews with automatic multi-part splitting on busy days so nothing is ever truncated",
+              "Distinguishes clinical/hygiene lookups, news, fleeting scroll-past, and cleanup actions from intentional engagement",
+              "Offline-safe buffering (14-day catch-up); reviewed raw logs auto-purge in 48h while daily reports stay in Recent Days",
             ]}
           />
           <PillarCard
             num="03"
             title="Shared Report & Partner Memory"
             items={[
-              "Delivered via Email and/or Web Push notifications to both user and accountability partner",
-              "Users can add honest context notes directly on any flagged item",
-              "Partners can click 'Legitimate Use — Teach AI' so vetted work tools or exceptions aren't repeatedly flagged",
-              "Works immediately with Managed Gemini AI — or optionally plug in your own API key (9+ providers) in Advanced settings",
+              "Delivered via Email and/or Web Push — outgoing emails are permanently purged from the sender's mailbox right after delivery",
+              "Users can add honest context notes directly on any flagged item; partners can click 'Legitimate Use — Teach AI'",
+              "Transparent accountability: pausing, switching accounts, removing devices, or changing AI/policy settings alerts your partner",
+              "Works immediately with Managed Gemini AI — or optionally plug in your own API key (9+ cloud providers) in Advanced settings",
             ]}
           />
         </div>
@@ -254,8 +254,8 @@ export function HomeView({ isLoggedIn }: { isLoggedIn: boolean }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 16 }}>
             {[
               { title: "Zero Screenshots Uploaded", body: "In-app OCR runs strictly in memory on your device; only short text snippets are synced." },
-              { title: "Encrypted, Scrubbed & Purged", body: "PII is scrubbed before AI review; raw logs are AES-256-GCM encrypted and purged 24–48h after review." },
-              { title: "Zero-Content Admin Ops", body: "Administrators only see pipeline health — never your browsing history, reports, or notes." },
+              { title: "Clean-Day Privacy & 48h Purge", body: "Clean days get only a broad summary; PII is scrubbed and reviewed raw logs auto-purge within 48h." },
+              { title: "Zero-Content Admin & Sent Purge", body: "Sent report emails are permanently wiped from the sender's mailbox immediately; admins never see user logs or reports." },
               { title: "100% Open-Source (MIT)", body: "Inspect the desktop, extension, Android, and webapp code on GitHub or deploy your own." },
             ].map((t) => (
               <div

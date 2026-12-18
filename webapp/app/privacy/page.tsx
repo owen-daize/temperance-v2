@@ -25,10 +25,12 @@ export default async function PrivacyPage() {
         <Section title="1. What Activity Data Is Logged">
           When you install and link a Temperance logger on a device you own, it collects compact
           activity metadata needed for your daily review: visited domains/titles, search queries,
-          active desktop/mobile app sessions, short on-device OCR text snippets for supported media/in-app
-          views, and integrity events (e.g., logging paused, unlogged browser guard, package changes).
-          Sensitive domains (major banks and password managers) and any apps you add to{" "}
-          <strong>Exempt Apps</strong> skip snippet/title capture automatically.
+          active desktop/mobile app sessions, short on-device OCR text snippets (across all connected
+          monitors on desktop, including Wayland, and on Android 11+), and integrity events (e.g.,
+          logging paused, unlogged browser guard, Android <code>FLAG_SECURE</code>/Incognito browser
+          detection, and app install changes). Sensitive domains (major banks and password managers)
+          and exact per-platform apps you add to <strong>Exempt Apps</strong> skip snippet/title
+          capture automatically.
         </Section>
 
         <Section title="2. Zero Screenshots Saved or Uploaded">
@@ -54,20 +56,30 @@ export default async function PrivacyPage() {
           <strong>Recent Days</strong>), partner notes, and AI memory rules remain stored.
         </Section>
 
-        <Section title="4. AI Processing &amp; Contextual Nuance">
-          Once per day (or when you click Run Review Now), a compact PII-redacted text digest of
-          your activity is sent to your chosen AI provider — Managed Gemini by default, or the BYOK
-          provider you explicitly configure — solely to generate your structured daily report. The
-          reviewer weighs dwell time, clicks, searches, and user intent (distinguishing brief social
-          scroll-past or healthy cleanup/unsubscription actions from intentional engagement). We do
-          not sell, rent, or share your data with advertisers or data brokers.
+        <Section title="4. AI Processing, Clean-Day Privacy &amp; Complete Reviews">
+          Once per day in your configured local timezone (DST-aware) — or when you click Run Review
+          Now — a compact PII-redacted text digest of your activity is sent to your chosen AI
+          provider (Managed Gemini by default, or the BYOK provider you explicitly configure) solely
+          to generate your structured daily report. Heavy activity days are automatically split into
+          parallel AI review parts and merged so complete reports are never truncated.
+          <br />
+          <br />
+          <strong>Clean-Day Privacy:</strong> On days with no concerning searches, sites, or
+          integrity issues, Temperance generates only a brief, broad high-level summary — never an
+          in-depth personal story of your day. The reviewer weighs dwell time, clicks, searches, and
+          user intent (distinguishing brief social scroll-past or healthy cleanup/unsubscription
+          actions from intentional engagement). We do not sell, rent, or share your data with
+          advertisers or data brokers.
         </Section>
 
-        <Section title="5. Who Can See Your Data">
+        <Section title="5. Who Can See Your Data &amp; Auto-Purged Sent Mail">
           Only <strong>you</strong> and the <strong>accountability partner(s)</strong> you explicitly
           link can view your daily reports, device readiness audits, and active app exemptions.
           System administrators have <strong>zero-content access</strong> — the slim admin operations
           console shows only aggregate pipeline health counts, never user logs, reports, or notes.
+          Furthermore, all outgoing report and alert emails are automatically and permanently purged
+          from the sender&apos;s Sent Mail, All Mail, and Trash folders immediately after delivery so
+          the sending email account retains zero copies of anyone&apos;s reports.
         </Section>
 
         <Section title="6. Account & Data Deletion">
