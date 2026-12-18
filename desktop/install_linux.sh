@@ -55,19 +55,20 @@ cat > /etc/systemd/system/temperance-v2.service <<EOF
 Description=Temperance v2 Daily Accountability Logger
 After=network-online.target graphical.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 WorkingDirectory=$INSTALL_DIR
 Environment=DISPLAY=:0
+Environment=WAYLAND_DISPLAY=wayland-0
+Environment=XDG_RUNTIME_DIR=/run/user/$TARGET_UID
 Environment=XAUTHORITY=/home/$TARGET_USER/.Xauthority
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$TARGET_UID/bus
 Environment=TEMPERANCE_V2_DATA_DIR=$DATA_DIR
 ExecStart=$INSTALL_DIR/venv/bin/python -m desktop.logger_daemon
 Restart=always
 RestartSec=5
-StartLimitIntervalSec=600
-StartLimitBurst=20
 
 [Install]
 WantedBy=multi-user.target

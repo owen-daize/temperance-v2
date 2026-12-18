@@ -41,7 +41,7 @@ SYNC_INTERVAL_SEC = 300        # 5 minutes
 WINDOW_POLL_SEC = 5            # active window check every 5s
 IN_APP_OCR_COOLDOWN_SEC = 30   # on-device screen text extraction cooldown for Steam/Discord/media apps
 BROWSER_GUARD_POLL_SEC = 10    # unlogged browser check every 10s
-EXTENSION_TIMEOUT_SEC = 45     # 3 missed 15s heartbeats
+EXTENSION_TIMEOUT_SEC = 90     # 3 missed 30s MV3 heartbeats (avoids false kills under Chrome alarm throttling)
 UNLOGGED_GRACE_SEC = 30        # 30s warning grace period before closing unlogged browser
 STARTUP_GRACE_SEC = 45         # let browser extensions initialize after daemon start
 
@@ -400,12 +400,36 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"error": "not found"})
 
 
+class _ReusableHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def _run_local_receiver() -> None:
-    server = ThreadingHTTPServer((LOCAL_HOST, LOCAL_PORT), _ExtensionHandler)
-    server.daemon_threads = True
+    server: _ReusableHTTPServer | None = None
+    while not _shutdown_event.is_set() and server is None:
+        try:
+            server = _ReusableHTTPServer((LOCAL_HOST, LOCAL_PORT), _ExtensionHandler)
+            server.timeout = 1.0
+        except OSError as e:
+            logger.warning(
+                "Local receiver bind failed on %s:%d (%s) — retrying in 2s",
+                LOCAL_HOST, LOCAL_PORT, e,
+            )
+            _shutdown_event.wait(2.0)
+
+    if server is None:
+        return
+
     logger.info("Local extension receiver listening on http://%s:%d", LOCAL_HOST, LOCAL_PORT)
-    while not _shutdown_event.is_set():
-        server.handle_request()
+    try:
+        while not _shutdown_event.is_set():
+            server.handle_request()
+    finally:
+        try:
+            server.server_close()
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -666,6 +690,14 @@ def _close_pids(proc_name: str, pids: list[int]) -> None:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
+        # Give browser 2s to exit cleanly, then force-kill if a close-confirmation dialog blocked SIGTERM
+        time.sleep(2.0)
+        for pid in pids:
+            try:
+                os.kill(pid, 0)  # still alive?
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 def _check_unlogged_browsers() -> None:
@@ -881,8 +913,18 @@ def main() -> None:
     store.init_db()
 
     # Detect previous unclean termination (SIGKILL / taskkill /F / unexpected kill)
-    if store.get_setting("daemon_running", "0") == "1" and not is_logging_stopped_by_user():
+    if (
+        is_device_linked()
+        and store.get_setting("daemon_running", "0") == "1"
+        and not is_logging_stopped_by_user()
+    ):
         logger.warning("Previous daemon run terminated uncleanly — alerting partner")
+        store.enqueue_event(
+            "integrity_event",
+            app_name="temperance-daemon",
+            title="Logger daemon terminated uncleanly and auto-restarted",
+            snippet="The Temperance v2 background logging service exited without a clean shutdown (possible kill/force-stop or crash) and was automatically restarted.",
+        )
         notify_logging_state(
             "tamper_alert",
             "The Temperance v2 logging service was forcibly killed or terminated uncleanly and auto-restarted.",

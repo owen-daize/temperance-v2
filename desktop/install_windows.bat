@@ -42,12 +42,15 @@ if %errorLevel% neq 0 (
 "%INSTALL_DIR%\venv\Scripts\pip.exe" install --quiet --upgrade pip
 "%INSTALL_DIR%\venv\Scripts\pip.exe" install --quiet -r "%INSTALL_DIR%\desktop\requirements.txt"
 
-REM Helper launcher scripts
+REM Helper launcher scripts (with auto-restart watchdog loop)
 (
   echo @echo off
   echo set "TEMPERANCE_V2_DATA_DIR=%DATA_DIR%"
   echo cd /d "%INSTALL_DIR%"
+  echo :loop
   echo "%INSTALL_DIR%\venv\Scripts\pythonw.exe" -m desktop.logger_daemon
+  echo timeout /t 5 /nobreak ^>nul
+  echo goto loop
 ) > "%INSTALL_DIR%\run_daemon.bat"
 
 (
@@ -57,8 +60,31 @@ REM Helper launcher scripts
   echo start "" "%INSTALL_DIR%\venv\Scripts\pythonw.exe" -m desktop.app_ui
 ) > "%INSTALL_DIR%\TemperanceV2.bat"
 
-REM Register auto-starting task at user logon (interactive session for window + OCR access)
-schtasks /Create /F /TN "TemperanceV2Logger" /TR "\"%INSTALL_DIR%\run_daemon.bat\"" /SC ONLOGON /RL HIGHEST >nul
+REM Register auto-starting + auto-restarting task at user logon (XML enables RestartOnFailure and battery survival)
+powershell -NoProfile -Command "$xml = @'^
+<?xml version=\"1.0\" encoding=\"UTF-16\"?>
+<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <AllowHardTerminate>false</AllowHardTerminate>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+    <Hidden>true</Hidden>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context=\"Author\">
+    <Exec>
+      <Command>cmd.exe</Command>
+      <Arguments>/c \"%INSTALL_DIR%\run_daemon.bat\"</Arguments>
+      <WorkingDirectory>%INSTALL_DIR%</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+'@; [IO.File]::WriteAllText('%INSTALL_DIR%\task.xml', $xml, [Text.Encoding]::Unicode)"
+schtasks /Create /F /TN "TemperanceV2Logger" /XML "%INSTALL_DIR%\task.xml" >nul 2>&1 || schtasks /Create /F /TN "TemperanceV2Logger" /TR "\"%INSTALL_DIR%\run_daemon.bat\"" /SC ONLOGON /RL HIGHEST >nul
 
 REM Start daemon immediately
 start "" /B "%INSTALL_DIR%\run_daemon.bat"

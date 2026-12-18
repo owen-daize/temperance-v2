@@ -139,8 +139,9 @@ function startTabSession(tab) {
   }
 }
 
-// Track navigations & tab switches
+// Track navigations & tab switches (also refresh daemon heartbeat so Chrome alarm throttling never causes false timeouts)
 chrome.tabs.onActivated.addListener(({ tabId }) => {
+  sendHeartbeat();
   chrome.tabs.get(tabId, (tab) => {
     if (!chrome.runtime.lastError && tab) startTabSession(tab);
   });
@@ -148,6 +149,7 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (tab.active && (changeInfo.status === "complete" || changeInfo.url)) {
+    sendHeartbeat();
     startTabSession(tab);
   }
 });
@@ -158,8 +160,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
-// Keepalive heartbeat via alarms (MV3 service workers sleep between events)
-chrome.alarms.create("temperance-heartbeat", { periodInMinutes: 0.25 });
+// Keepalive heartbeat via alarms (MV3 enforces a 30s / 0.5m minimum period for packed extensions)
+chrome.alarms.create("temperance-heartbeat", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "temperance-heartbeat") {
     sendHeartbeat();

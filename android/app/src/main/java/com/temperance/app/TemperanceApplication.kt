@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import com.temperance.app.data.TemperanceDatabase
 import com.temperance.app.data.ConfigRepository
+import com.temperance.app.service.ServiceWatchdogWorker
 import com.temperance.app.service.TemperanceMonitorService
 
 /**
@@ -32,6 +33,7 @@ class TemperanceApplication : Application() {
 
         createNotificationChannels()
         startMonitorServiceIfProtected()
+        ServiceWatchdogWorker.schedulePeriodic(this)
     }
 
     /**

@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Log
 import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.WebSyncClient
+import com.temperance.app.service.ServiceWatchdogWorker
 import com.temperance.app.service.TemperanceAccessibilityService
 import com.temperance.app.service.TemperanceMonitorService
 import kotlinx.coroutines.CoroutineScope
@@ -33,38 +34,41 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+            action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != "android.intent.action.QUICKBOOT_POWERON") return
 
         val app = context.applicationContext as? TemperanceApplication ?: return
 
-        Log.i(TAG, "Boot received — starting monitor service (level=${app.config.accountabilityLevel})")
+        Log.i(TAG, "Boot/update received ($action) — starting monitor service & watchdog")
+        ServiceWatchdogWorker.schedulePeriodic(context)
         val svc = Intent(context, TemperanceMonitorService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(svc)
-        } else {
-            context.startService(svc)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(svc)
+            } else {
+                context.startService(svc)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Direct FGS start after boot failed, deferring to watchdog: ${e.message}")
+            ServiceWatchdogWorker.scheduleImmediateRestart(context, delaySeconds = 5L)
         }
 
         // Check if accessibility service is still enabled after the reboot.
-        // If it's been turned off (e.g. the user disabled it in Settings before
-        // rebooting), alert the partner — the monitor service will start but
-        // won't receive any events, so protection is effectively defeated.
-        if (app.config.isPartnerMode() && !isAccessibilityEnabled(context)) {
+        val webSync = WebSyncClient(app.config)
+        if (webSync.isLinked() && !isAccessibilityEnabled(context)) {
             val now = System.currentTimeMillis()
             if (now - lastAccessibilityAlertTime > ACCESSIBILITY_ALERT_COOLDOWN) {
                 lastAccessibilityAlertTime = now
                 val pendingResult = goAsync()
                 CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        WebSyncClient(app.config).sendAlert(
-                            subject = "Temperance: accessibility service disabled",
-                            body = "The device rebooted but the Temperance accessibility " +
-                                "service is not enabled. Content monitoring is effectively " +
-                                "inactive until it's re-enabled in Settings.",
-                            type = "device_admin",
+                        webSync.reportLoggingState(
+                            "tamper_alert",
+                            "The Android device rebooted but the Temperance Accessibility Service is disabled — activity logging is inactive until re-enabled in Settings.",
                         )
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed to send accessibility alert: ${e.message}")
+                        Log.w(TAG, "Failed to report accessibility state: ${e.message}")
                     } finally {
                         pendingResult.finish()
                     }

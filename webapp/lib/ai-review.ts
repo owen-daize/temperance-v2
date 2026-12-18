@@ -561,6 +561,16 @@ interface DigestChunkMeta {
  * Renders a single digest (either the whole day or one chronological part of a large day)
  * WITHOUT ever truncating any events.
  */
+function hoursSinceLastSeen(reportDate: string, lastSeen: string | null): number | null {
+  if (!lastSeen) return null;
+  const lastMs = Date.parse(lastSeen);
+  if (!Number.isFinite(lastMs)) return null;
+  // Compare against the end of reportDate (or now, whichever is earlier/closest)
+  const reportEndMs = Date.parse(`${reportDate}T23:59:59.999Z`);
+  const refMs = Number.isFinite(reportEndMs) ? Math.min(Date.now(), reportEndMs) : Date.now();
+  return Math.max(0, (refMs - lastMs) / (1000 * 60 * 60));
+}
+
 function renderDigestFromSortedEvents(
   reportDate: string,
   devices: DeviceStatusSnapshot[],
@@ -605,6 +615,7 @@ function renderDigestFromSortedEvents(
     for (const d of devices) {
       const partCount = sorted.filter((e) => e.device_id === d.id).length;
       const totalCount = chunkMeta?.totalEventsByDevice?.get(d.id);
+      const effectiveDayCount = isMultiPart && totalCount !== undefined ? totalCount : partCount;
       const countText =
         isMultiPart && totalCount !== undefined
           ? `events_in_part=${partCount}, events_total_day=${totalCount}`
@@ -613,8 +624,17 @@ function renderDigestFromSortedEvents(
         d.logging_status === "stopped_by_user"
           ? `STOPPED BY USER at ${d.logging_stopped_at || "unknown"}`
           : d.logging_status;
+      const staleHrs = hoursSinceLastSeen(reportDate, d.last_seen);
+      let silenceWarning = "";
+      if (d.logging_status === "active" && effectiveDayCount === 0) {
+        if (staleHrs === null) {
+          silenceWarning = " [WARNING: NEVER SYNCED — logger daemon may not be running or installed]";
+        } else if (staleHrs >= 36) {
+          silenceWarning = ` [WARNING: SILENT / NO HEARTBEAT FOR ~${Math.round(staleHrs)}h — daemon may be stopped, uninstalled, or device powered off]`;
+        }
+      }
       lines.push(
-        `- ${d.name} (${d.platform}): status=${statusNote}, ${countText}, last_seen=${d.last_seen || "never"}`
+        `- ${d.name} (${d.platform}): status=${statusNote}, ${countText}, last_seen=${d.last_seen || "never"}${silenceWarning}`
       );
     }
   }
@@ -1130,7 +1150,7 @@ export function buildDailyReviewSystemPrompt(
     `THREE DISTINCT FLAGGING MECHANISMS (Use the right bucket — never lump everything together):`,
     `1. "high_confidence_flags": You have HIGH confidence the user accessed explicit content, erotica, pornography, or clearly violated the active strictness tier / custom watch-out rules. Be objective and concise; never include graphic descriptions.`,
     `2. "review_recommended": Something that is NOT definitively explicit, OR is borderline/gray-area media, an unfamiliar/mixed-content site, or a pattern that might have been problematic for the user. Frame neutrally so the partner can decide whether to discuss it with the user.`,
-    `3. "circumvention_notices": Any tool, OS/partition/boot change, VM, VPN/Tor, Task Manager/kill attempt, root/sideloading, unlogged browser attempt, daemon gap, or voluntary logging stop that COULD be used to circumvent the daily report — even if there may be a genuine legitimate use case. Always mention the possible legitimate use case alongside the bypass risk, and recommend that the partner review it with the user.`,
+    `3. "circumvention_notices": Any tool, OS/partition/boot change, VM, VPN/Tor, Task Manager/kill attempt, root/sideloading, unlogged browser attempt, daemon gap, silent/stale linked device (>36h without a heartbeat or never synced), or voluntary logging stop that COULD be used to circumvent the daily report — even if there may be a genuine legitimate use case. Always mention the possible legitimate use case (e.g., laptop powered off or unused) alongside the bypass risk (e.g., logger daemon stopped or autostart disabled), and recommend that the partner review it with the user. For silent devices (>36h no heartbeat), use "low" risk for 36–72h and "medium" risk for >72h, and set that device's device_integrity_summary status to "gaps_detected".`,
     ``,
     `OVERALL STATUS RULE:`,
     `- "high_confidence" if high_confidence_flags is non-empty`,
@@ -2430,9 +2450,13 @@ export async function generateDailyReportForUser(
   let aiTier: AiTier = settings.ai_tier;
   let tokenUsageJson: string | null = null;
 
-  // Fast-path: if zero events AND all devices healthy (not stopped), skip API cost
+  // Fast-path: if zero events AND all devices healthy (not stopped or silent >36h), skip API cost
   const anyStopped = devices.some((d) => d.logging_status !== "active");
-  if (events.length === 0 && !anyStopped) {
+  const anyStaleSilent = devices.some((d) => {
+    const hrs = hoursSinceLastSeen(dateStr, d.last_seen);
+    return hrs === null || hrs >= 36;
+  });
+  if (events.length === 0 && !anyStopped && !anyStaleSilent) {
     reportPayload = {
       overall_status: "clean",
       executive_summary:

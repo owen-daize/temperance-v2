@@ -38,6 +38,7 @@ from desktop import (
     audit_scanner,
     extension_installer,
     logger_daemon,
+    service_manager,
     store,
 )
 
@@ -456,6 +457,18 @@ class TemperanceV2App:
 
         if store.get_setting("web_api_key", ""):
             threading.Thread(target=self._bg_sync_exemptions, daemon=True).start()
+            if not logger_daemon.is_logging_stopped_by_user():
+                threading.Thread(target=self._bg_ensure_daemon_service, daemon=True).start()
+
+    def _bg_ensure_daemon_service(self) -> None:
+        res = service_manager.ensure_daemon_service_running()
+        def _done() -> None:
+            if res.get("ok"):
+                self._log(f"Background logger service active & autostart enabled ({res.get('mode', 'service')}).")
+            else:
+                self._log(f"Warning: could not enable background autostart service: {res.get('error', 'unknown')}")
+            self._refresh_status()
+        self.root.after(0, _done)
 
     def _apply_window_icon(self) -> None:
         try:
@@ -1425,9 +1438,10 @@ class TemperanceV2App:
                 def _ok() -> None:
                     if modal.winfo_exists():
                         modal.destroy()
-                    self._log(f"Linked device '{dname}' successfully. Daily logging is now active.")
+                    self._log(f"Linked device '{dname}' successfully. Starting persistent background logger…")
                     self._refresh_status()
                     threading.Thread(target=self._bg_sync_exemptions, daemon=True).start()
+                    threading.Thread(target=self._bg_ensure_daemon_service, daemon=True).start()
 
                 self.root.after(0, _ok)
             else:
@@ -1628,7 +1642,6 @@ class TemperanceV2App:
 
         _render()
         modal.bind("<Return>", lambda _e: _submit())
-        email_e.focus_set()
 
     def _sync_now(self) -> None:
         self.sync_btn.set_disabled(True)
@@ -1821,6 +1834,7 @@ class TemperanceV2App:
         if stopped:
             store.set_setting("logging_stopped_by_user", "0")
             threading.Thread(target=logger_daemon.notify_logging_state, args=("resume", ""), daemon=True).start()
+            threading.Thread(target=self._bg_ensure_daemon_service, daemon=True).start()
             self._log("Logging resumed (partner notified).")
             self._refresh_status()
             return

@@ -48,9 +48,11 @@ class TemperanceMonitorService : LifecycleService() {
         webSync = WebSyncClient(config)
         logger = DailyActivityLogger(webSync, applicationContext)
         currentLogger = logger
+        isRunning = true
         appUpdater = AppUpdater(applicationContext, "temperance", apiToken = { config.webSyncToken })
 
         startForegroundNotification()
+        ServiceWatchdogWorker.schedulePeriodic(applicationContext)
         startPassiveLoggingPipeline()
         startSyncLoop()
         startIntegrityWatchLoop()
@@ -58,9 +60,22 @@ class TemperanceMonitorService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         super.onDestroy()
         if (currentLogger === logger) {
             currentLogger = null
+        }
+        // If not voluntarily stopped, schedule watchdog restart so OEM kills don't leave it dead
+        if (webSync.isLinked() && !logger.isStoppedByUser) {
+            ServiceWatchdogWorker.scheduleImmediateRestart(applicationContext, delaySeconds = 5L)
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Swiping Temperance out of Recent Apps must not silently disable logging
+        if (webSync.isLinked() && !logger.isStoppedByUser) {
+            ServiceWatchdogWorker.scheduleImmediateRestart(applicationContext, delaySeconds = 3L)
         }
     }
 
@@ -182,6 +197,10 @@ class TemperanceMonitorService : LifecycleService() {
 
         @Volatile
         var currentLogger: DailyActivityLogger? = null
+            private set
+
+        @Volatile
+        var isRunning: Boolean = false
             private set
     }
 }
