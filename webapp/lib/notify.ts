@@ -123,7 +123,8 @@ export async function getLinkedPartners(
 export async function dispatchDailyReportNotifications(
   userId: number,
   reportDate: string,
-  report: DailyReportPayload
+  report: DailyReportPayload,
+  opts?: { deferSentPurge?: boolean }
 ): Promise<{ emailsSent: number; pushesSent: number }> {
   const userRow = await queryOne("SELECT id, email FROM users WHERE id = ?", [
     userId,
@@ -193,8 +194,12 @@ export async function dispatchDailyReportNotifications(
         }
       }
 
-      // Send email if enabled, OR as fallback if push was the only channel and failed/had 0 subs
-      if (prefs.notify_via_email || (prefs.notify_via_push && pushDelivered === 0)) {
+      // Send email if enabled, OR as fallback if push had 0 subs, OR if a partner has
+      // daily_report enabled with both channels disabled (never silently drop partner reports)
+      const needsFallbackEmail =
+        (prefs.notify_via_push && pushDelivered === 0) ||
+        (r.role === "partner" && !prefs.notify_via_email && !prefs.notify_via_push);
+      if (prefs.notify_via_email || needsFallbackEmail) {
         try {
           await sendDailyReportEmail(r.email, {
             subjectUserEmail: userEmail,
@@ -215,7 +220,7 @@ export async function dispatchDailyReportNotifications(
       }
     }
   } finally {
-    if (emailsSent > 0) {
+    if (emailsSent > 0 && !opts?.deferSentPurge) {
       const purge = await purgeSentEmails({ delayMs: 2000, retryIfEmpty: true });
       if (!purge.ok) {
         console.warn("Daily report sent-mail purge warning:", purge.error);

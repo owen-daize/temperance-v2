@@ -27,14 +27,11 @@ import kotlinx.coroutines.launch
  */
 class BootReceiver : BroadcastReceiver() {
 
-    @Volatile
-    private var lastAccessibilityAlertTime = 0L
     private val ACCESSIBILITY_ALERT_COOLDOWN = 86_400_000L // 24 hours
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED &&
             action != "android.intent.action.QUICKBOOT_POWERON") return
 
@@ -54,19 +51,21 @@ class BootReceiver : BroadcastReceiver() {
             ServiceWatchdogWorker.scheduleImmediateRestart(context, delaySeconds = 5L)
         }
 
-        // Check if accessibility service is still enabled after the reboot.
+        // Check if accessibility service is still enabled after the reboot (persisted cooldown).
         val webSync = WebSyncClient(app.config)
-        if (webSync.isLinked() && !isAccessibilityEnabled(context)) {
+        if (webSync.isLinked() && !app.config.v2StoppedByUser && !isAccessibilityEnabled(context)) {
             val now = System.currentTimeMillis()
-            if (now - lastAccessibilityAlertTime > ACCESSIBILITY_ALERT_COOLDOWN) {
-                lastAccessibilityAlertTime = now
+            if (now - app.config.lastBootA11yAlertAt > ACCESSIBILITY_ALERT_COOLDOWN) {
                 val pendingResult = goAsync()
                 CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
                     try {
-                        webSync.reportLoggingState(
+                        val sent = webSync.reportLoggingState(
                             "tamper_alert",
                             "The Android device rebooted but the Temperance Accessibility Service is disabled — activity logging is inactive until re-enabled in Settings.",
                         )
+                        if (sent) {
+                            app.config.lastBootA11yAlertAt = now
+                        }
                     } catch (e: Exception) {
                         Log.w(TAG, "Failed to report accessibility state: ${e.message}")
                     } finally {

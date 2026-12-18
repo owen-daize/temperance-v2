@@ -5,6 +5,7 @@ import { apiKeyFromRequest, deviceFromApiKey, getCurrentUser, getMonitoredUsers 
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { runOnboardingAudit } from "@/lib/ai-review";
+import { dispatchImmediatePartnerAlert } from "@/lib/notify";
 
 /**
  * GET /api/v2/audit?viewUser=<id>
@@ -148,6 +149,33 @@ export async function PATCH(req: NextRequest) {
       JSON.stringify(current),
       auditId,
     ]);
+
+    // If the monitored user resolved a medium/high readiness finding, notify their partner
+    if (ownerId === user.id && resolved) {
+      let findingTitle = findingId;
+      let severity = "medium";
+      try {
+        const auditData = JSON.parse(decrypt(String(row.audit_json || "{}")));
+        const match = Array.isArray(auditData?.findings)
+          ? auditData.findings.find((f: any) => String(f?.id) === findingId)
+          : null;
+        if (match) {
+          findingTitle = String(match.title || findingId);
+          severity = String(match.severity || "medium");
+        }
+      } catch {
+        /* ignore */
+      }
+      if (severity === "high" || severity === "medium") {
+        await dispatchImmediatePartnerAlert(user.id, {
+          subject: `${user.email} marked an audit risk as resolved`,
+          headline: `Audit Finding Marked Resolved: ${findingTitle}`,
+          detail: `${user.email} marked the ${severity}-severity device audit item "${findingTitle}" as resolved${note ? ` (note: "${note}")` : ""}.`,
+          severity: severity === "high" ? "high" : "info",
+          mandatory: severity === "high",
+        });
+      }
+    }
 
     return NextResponse.json({ ok: true, resolved_items: current });
   } catch (err: any) {

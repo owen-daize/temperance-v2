@@ -243,6 +243,61 @@ class ConfigRepository(context: Context) {
         prefs.edit { putBoolean(key, value) }
     }
 
+    // ---- Temperance v2 persistent state (shared across UI, Service, Receivers, Watchdog) ----
+
+    @Volatile
+    private var cachedV2Exempt: Set<String>? = null
+
+    @Volatile
+    private var cachedV2RedactionTerms: List<String>? = null
+
+    var v2StoppedByUser: Boolean
+        get() = prefs.getBoolean(KEY_V2_STOPPED_BY_USER, false)
+        set(v) = prefs.edit { putBoolean(KEY_V2_STOPPED_BY_USER, v) }.let { }
+
+    var v2ExemptPackages: Set<String>
+        get() {
+            cachedV2Exempt?.let { return it }
+            val stored = prefs.getStringSet(KEY_V2_EXEMPT_PACKAGES, emptySet())
+                ?.map { it.trim().lowercase() }
+                ?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: emptySet()
+            cachedV2Exempt = stored
+            return stored
+        }
+        set(value) {
+            val clean = value.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+            cachedV2Exempt = clean
+            prefs.edit { putStringSet(KEY_V2_EXEMPT_PACKAGES, clean) }
+        }
+
+    var v2PiiScrubbingEnabled: Boolean
+        get() = prefs.getBoolean(KEY_V2_PII_SCRUBBING, true)
+        set(v) = prefs.edit { putBoolean(KEY_V2_PII_SCRUBBING, v) }.let { }
+
+    var v2PersonalRedactionTerms: List<String>
+        get() {
+            cachedV2RedactionTerms?.let { return it }
+            val raw = prefs.getString(KEY_V2_REDACTION_TERMS, "") ?: ""
+            val list = raw.split("\n").map { it.trim() }.filter { it.length >= 3 }
+            cachedV2RedactionTerms = list
+            return list
+        }
+        set(value) {
+            val clean = value.map { it.trim() }.filter { it.length >= 3 }
+            cachedV2RedactionTerms = clean
+            prefs.edit { putString(KEY_V2_REDACTION_TERMS, clean.joinToString("\n")) }
+        }
+
+    var lastBootA11yAlertAt: Long
+        get() = prefs.getLong(KEY_LAST_BOOT_A11Y_ALERT, 0L)
+        set(v) = prefs.edit { putLong(KEY_LAST_BOOT_A11Y_ALERT, v) }.let { }
+
+    var lastWatchdogAlertAt: Long
+        get() = prefs.getLong(KEY_LAST_WATCHDOG_ALERT, 0L)
+        set(v) = prefs.edit { putLong(KEY_LAST_WATCHDOG_ALERT, v) }.let { }
+
     companion object {
         const val DEFAULT_LEVEL = "unsafe"
         val ALLOWED_LEVELS = setOf("unsafe", "moderate", "strict")
@@ -273,5 +328,11 @@ class ConfigRepository(context: Context) {
         private const val KEY_BLOCK_DURATION = "block_duration_sec"
         private const val KEY_SEARCH_MONITOR = "search_monitor_level"
         private const val KEY_FUZZY_BLOCKING = "fuzzy_blocking"
+        private const val KEY_V2_STOPPED_BY_USER = "v2_stopped_by_user"
+        private const val KEY_V2_EXEMPT_PACKAGES = "v2_exempt_packages"
+        private const val KEY_V2_PII_SCRUBBING = "v2_pii_scrubbing"
+        private const val KEY_V2_REDACTION_TERMS = "v2_personal_redaction_terms"
+        private const val KEY_LAST_BOOT_A11Y_ALERT = "last_boot_a11y_alert_at"
+        private const val KEY_LAST_WATCHDOG_ALERT = "last_watchdog_alert_at"
     }
 }

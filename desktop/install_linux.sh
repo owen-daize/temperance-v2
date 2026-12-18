@@ -21,10 +21,10 @@ TARGET_UID="$(id -u "$TARGET_USER")"
 
 echo "Installing Temperance v2 for user: $TARGET_USER (uid $TARGET_UID)"
 
-# Optional OS helpers for window titles & desktop warnings
+# Optional OS helpers for window titles, desktop warnings, & CRX fallback
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq || true
-  apt-get install -y -qq python3-venv python3-tk xdotool libnotify-bin >/dev/null || true
+  apt-get install -y -qq python3-venv python3-tk xdotool libnotify-bin openssl >/dev/null || true
 fi
 
 mkdir -p "$INSTALL_DIR/desktop/assets" "$DATA_DIR"
@@ -42,8 +42,8 @@ if [[ -d "$SCRIPT_DIR/assets" ]]; then
   cp -f "$SCRIPT_DIR/assets/temperance.svg" /usr/share/icons/hicolor/scalable/apps/temperance.svg || true
   gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
-chown -R root:"$TARGET_USER" "$DATA_DIR"
-chmod 775 "$DATA_DIR"
+chown -R "$TARGET_USER":"$TARGET_USER" "$DATA_DIR"
+chmod 750 "$DATA_DIR"
 
 echo "Setting up Python virtual environment..."
 python3 -m venv "$INSTALL_DIR/venv"
@@ -59,6 +59,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+User=$TARGET_USER
+Group=$TARGET_USER
 WorkingDirectory=$INSTALL_DIR
 Environment=DISPLAY=:0
 Environment=WAYLAND_DISPLAY=wayland-0
@@ -77,14 +79,26 @@ EOF
 cat > /usr/share/applications/temperance-v2.desktop <<EOF
 [Desktop Entry]
 Name=Temperance
+GenericName=Accountability Logger
 Comment=Daily AI Accountability Logger & Readiness Audit
-Exec=env TEMPERANCE_V2_DATA_DIR=$DATA_DIR $INSTALL_DIR/venv/bin/python -m desktop.app_ui
+Path=$INSTALL_DIR
+Exec=env PYTHONPATH=$INSTALL_DIR TEMPERANCE_V2_DATA_DIR=$DATA_DIR $INSTALL_DIR/venv/bin/python -m desktop.app_ui
 Icon=temperance
 StartupWMClass=Temperance
 Terminal=false
 Type=Application
 Categories=Utility;
+Keywords=temperance;accountability;logger;
 EOF
+
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+
+# Stop any prior per-user systemd unit so two daemons never fight over port 8080
+if [[ -f "/home/$TARGET_USER/.config/systemd/user/temperance-v2.service" ]]; then
+  sudo -u "$TARGET_USER" XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
+    systemctl --user disable --now temperance-v2.service >/dev/null 2>&1 || true
+  rm -f "/home/$TARGET_USER/.config/systemd/user/temperance-v2.service"
+fi
 
 systemctl daemon-reload
 systemctl enable --now temperance-v2.service
@@ -92,7 +106,7 @@ systemctl enable --now temperance-v2.service
 echo ""
 echo "Temperance v2 installed and running!"
 echo "Next steps:"
-echo "  1. Open 'Temperance v2' from your app menu (or run: TEMPERANCE_V2_DATA_DIR=$DATA_DIR $INSTALL_DIR/venv/bin/python -m desktop.app_ui)"
+echo "  1. Open 'Temperance' from your app menu (or run: PYTHONPATH=$INSTALL_DIR TEMPERANCE_V2_DATA_DIR=$DATA_DIR $INSTALL_DIR/venv/bin/python -m desktop.app_ui)"
 echo "  2. Sign in to link this device and run the optional First-Time Readiness Audit."
 echo "  3. Load the passive browser extension from:"
 echo "       Chromium/Brave/Edge: $REPO_ROOT/extension-chromium"

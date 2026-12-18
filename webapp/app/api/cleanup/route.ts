@@ -20,9 +20,9 @@ const RETENTION_DAYS = 90;
 const SCORE_RETENTION_DAYS = 365;
 
 export async function GET(req: Request) {
-  // Verify cron secret to prevent unauthorized calls
+  // Verify cron secret to prevent unauthorized calls (fail closed if CRON_SECRET is unset)
   const authHeader = req.headers.get("authorization");
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -70,16 +70,34 @@ export async function GET(req: Request) {
       results["diagnostic_bundles_expired"] = expiredCount;
     }
 
-    // Temperance v2 raw activity events: privacy-first short retention (48 hours max)
-    const rawEventCutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-    const rawEventRow = await queryOne(
-      "SELECT COUNT(*) as c FROM activity_events WHERE timestamp < ?",
-      [rawEventCutoff]
+    // Temperance v2 raw activity events:
+    // - Purge REVIEWED raw events older than 48 hours
+    // - Preserve UNREVIEWED offline-buffered events for up to 14 days so late syncs are never lost
+    const reviewedCutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    const unreviewedCutoff = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+    const reviewedRow = await queryOne(
+      "SELECT COUNT(*) as c FROM activity_events WHERE reviewed_report_id IS NOT NULL AND timestamp < ?",
+      [reviewedCutoff]
     );
-    const rawEventCount = Number(rawEventRow?.c ?? 0);
-    if (rawEventCount > 0) {
-      await execute("DELETE FROM activity_events WHERE timestamp < ?", [rawEventCutoff]);
-      results["activity_events"] = rawEventCount;
+    const reviewedCount = Number(reviewedRow?.c ?? 0);
+    if (reviewedCount > 0) {
+      await execute(
+        "DELETE FROM activity_events WHERE reviewed_report_id IS NOT NULL AND timestamp < ?",
+        [reviewedCutoff]
+      );
+      results["activity_events_reviewed"] = reviewedCount;
+    }
+    const orphanRow = await queryOne(
+      "SELECT COUNT(*) as c FROM activity_events WHERE reviewed_report_id IS NULL AND timestamp < ?",
+      [unreviewedCutoff]
+    );
+    const orphanCount = Number(orphanRow?.c ?? 0);
+    if (orphanCount > 0) {
+      await execute(
+        "DELETE FROM activity_events WHERE reviewed_report_id IS NULL AND timestamp < ?",
+        [unreviewedCutoff]
+      );
+      results["activity_events_orphaned_14d"] = orphanCount;
     }
 
     // Safety-net sweep: permanently purge any lingering sent emails from Gmail

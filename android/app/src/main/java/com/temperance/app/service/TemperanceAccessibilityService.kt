@@ -2,12 +2,15 @@ package com.temperance.app.service
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.ConfigRepository
 import com.temperance.app.data.EventRow
+import com.temperance.app.data.WebSyncClient
+import com.temperance.app.v2.DailyActivityLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +44,21 @@ class TemperanceAccessibilityService : AccessibilityService() {
         config = TemperanceApplication.instance.config
         current = this
         Log.i(TAG, "Temperance accessibility service connected")
+
+        // An active AccessibilityService is explicitly exempt from Android 12+ background FGS
+        // start restrictions — ensure TemperanceMonitorService is alive right away.
+        if (!TemperanceMonitorService.isRunning) {
+            try {
+                val svc = Intent(this, TemperanceMonitorService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svc)
+                } else {
+                    startService(svc)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not start monitor service from accessibility connect: ${e.message}")
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -96,7 +114,7 @@ class TemperanceAccessibilityService : AccessibilityService() {
                         if (!t.isNullOrBlank()) url = t
                     }
                 }
-                val t = node.text?.toString()
+                val t = (node.text ?: node.contentDescription)?.toString()
                 if (!t.isNullOrBlank() && textBuf.length < 8000) {
                     textBuf.append(t).append('\n')
                 }
@@ -127,10 +145,35 @@ class TemperanceAccessibilityService : AccessibilityService() {
         Log.w(TAG, "Temperance accessibility service interrupted")
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        Log.w(TAG, "Temperance accessibility service unbound by system/user")
+        recordDisconnectEvent()
+        current = null
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         (scope.coroutineContext[Job])?.cancel()
         current = null
+    }
+
+    private fun recordDisconnectEvent() {
+        val app = applicationContext as? TemperanceApplication ?: return
+        val webSync = WebSyncClient(app.config)
+        if (!webSync.isLinked() || app.config.v2StoppedByUser) return
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val logger = TemperanceMonitorService.currentLogger
+                    ?: DailyActivityLogger(webSync, applicationContext)
+                logger.recordSystemOrIntegrityEvent(
+                    eventType = "integrity_event",
+                    appName = "temperance-android",
+                    title = "Accessibility Service disconnected",
+                    snippet = "Temperance Accessibility Service was unbound/disabled on Android.",
+                )
+            }
+        }
     }
 
     /**
@@ -160,13 +203,15 @@ class TemperanceAccessibilityService : AccessibilityService() {
             "com.oneplus.launcher",
         )
 
-        /** Best-effort URL-bar view IDs across major Chromium browsers + Firefox. */
+        /** Best-effort URL-bar view IDs across major Chromium browsers, Firefox, DuckDuckGo, and Opera. */
         private val URL_BAR_VIEW_IDS = listOf(
             "url_bar",
             "location_bar_edit_text",
             "urlbar",
             "mozac_browser_toolbar_url_view",
             "edit_url",
+            "omnibarTextInput",
+            "url_field",
         )
 
         /**

@@ -11,6 +11,8 @@ import com.temperance.app.R
 import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.EventRow
 import com.temperance.app.data.WebSyncClient
+import com.temperance.app.service.TemperanceMonitorService
+import com.temperance.app.v2.DailyActivityLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -77,27 +79,32 @@ class PackageEventReceiver : BroadcastReceiver() {
                     )
                 }
 
-                // Record in Temperance v2 daily activity stream for AI circumvention review
-                runCatching {
-                    val event = mapOf(
-                        "timestamp" to java.time.Instant.now().toString(),
-                        "event_type" to "system_event",
-                        "app_name" to "package-manager",
-                        "title" to summary,
-                        "snippet" to "Android package event ($action): $pkg (${humanLabel(context, pkg)})",
-                    )
-                    WebSyncClient(app.config).ingestV2Events(listOf(event))
-                }
+                val label = humanLabel(context, pkg)
+                val webSync = WebSyncClient(app.config)
+                if (webSync.isLinked()) {
+                    // Queue in Temperance v2 persistent offline queue (never lost if offline)
+                    runCatching {
+                        val logger = TemperanceMonitorService.currentLogger
+                            ?: DailyActivityLogger(webSync, context.applicationContext)
+                        logger.recordSystemOrIntegrityEvent(
+                            eventType = "system_event",
+                            appName = "package-manager",
+                            title = summary,
+                            snippet = "Android package event ($action): $pkg ($label)",
+                        )
+                    }
 
-                // Alert the partner for install events in partner mode. Silently
-                // ignore the send failure — WebSyncClient already retries/logs.
-                if (severity == "alert" && app.config.isPartnerMode()) {
-                    WebSyncClient(app.config).sendAlert(
-                        subject = "Temperance: new app installed",
-                        body = "Package: $pkg\nLabel: ${humanLabel(context, pkg)}\n" +
-                            "Source: Android PackageEventReceiver",
-                        type = "app_install",
-                    )
+                    // Immediately notify partner if a bypass browser / VPN / Tor / proxy tool is installed
+                    val lower = "$pkg $label".lowercase()
+                    val isCircumventionTool = SUSPICIOUS_INSTALL_TOKENS.any { lower.contains(it) }
+                    if (severity == "alert" && isCircumventionTool) {
+                        runCatching {
+                            webSync.reportLoggingState(
+                                "tamper_alert",
+                                "Potentially high-risk app installed on Android: $label ($pkg)",
+                            )
+                        }
+                    }
                 }
             } finally {
                 pendingResult.finish()
@@ -130,5 +137,11 @@ class PackageEventReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "TemperancePkgEvent"
+        private val SUSPICIOUS_INSTALL_TOKENS = listOf(
+            "torbrowser", "orbot", "torproject", "vpn", "wireguard", "openvpn",
+            "mullvad", "protonvpn", "nordvpn", "expressvpn", "surfshark", "tailscale",
+            "duckduckgo", "brave", "opera", "ucbrowser", "yandex", "firefox", "focus",
+            "parallel", "dualspace", "island", "shelter", "workprofile",
+        )
     }
 }

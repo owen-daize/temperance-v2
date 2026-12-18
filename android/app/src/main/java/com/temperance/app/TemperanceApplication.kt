@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import com.temperance.app.data.TemperanceDatabase
 import com.temperance.app.data.ConfigRepository
 import com.temperance.app.service.ServiceWatchdogWorker
@@ -44,10 +45,17 @@ class TemperanceApplication : Application() {
      */
     private fun startMonitorServiceIfProtected() {
         val intent = Intent(this, TemperanceMonitorService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (e: Exception) {
+            // Android 12–15 throws ForegroundServiceStartNotAllowedException when the process
+            // is woken in the background (e.g. WorkManager, BroadcastReceiver, Accessibility).
+            // Never crash Application.onCreate(); AccessibilityService / Watchdog will start it cleanly.
+            Log.w("TemperanceApp", "Deferred FGS start from background: ${e.message}")
         }
     }
 

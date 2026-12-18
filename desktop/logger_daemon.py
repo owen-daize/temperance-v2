@@ -54,28 +54,53 @@ logger = logging.getLogger("temperance_v2")
 _shutdown_event = threading.Event()
 _daemon_start_ts = time.time()
 
-# Extension heartbeats: browser_family ("chromium" | "firefox") -> last_seen_ts
+# Per-browser extension heartbeats: browser_key ("chrome" | "brave" | "edge" | "vivaldi" | "opera" | "chromium" | "firefox") -> last_seen_ts
 _hb_lock = threading.Lock()
 _extension_heartbeats: dict[str, float] = {}
 _browser_warned_at: dict[str, float] = {}
 
 _CHROMIUM_PROCS_LINUX = {
-    "chrome", "google-chrome", "google-chrome-stable", "chromium",
-    "chromium-browser", "brave", "brave-browser", "vivaldi", "vivaldi-bin",
-    "opera", "microsoft-edge", "msedge",
+    "chrome", "google-chrome", "google-chrome-stable", "google-chrome-s",
+    "chromium", "chromium-browser", "chromium-browse",
+    "brave", "brave-browser", "vivaldi", "vivaldi-bin",
+    "opera", "microsoft-edge", "microsoft-edge-stable", "msedge",
 }
-_FIREFOX_PROCS_LINUX = {"firefox", "firefox-esr", "firefox-bin", "librewolf"}
+_FIREFOX_PROCS_LINUX = {"firefox", "firefox-esr", "firefox-bin"}
 _UNSUPPORTED_BROWSERS_LINUX = {
-    "tor", "tor-browser", "epiphany", "falkon", "midori",
+    "tor", "tor-browser", "firefox.real", "librewolf",
+    "epiphany", "epiphany-browser", "epiphany-browse", "falkon", "midori",
     "waterfox", "zen", "zen-bin", "floorp", "mullvadbrowser", "thorium",
+    "qutebrowser", "ungoogled-chromium", "palemoon", "seamonkey",
 }
 
-_CHROMIUM_PROCS_WIN = {"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe"}
-_FIREFOX_PROCS_WIN = {"firefox.exe", "librewolf.exe"}
+_CHROMIUM_PROCS_WIN = {"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "chromium.exe"}
+_FIREFOX_PROCS_WIN = {"firefox.exe"}
 _UNSUPPORTED_BROWSERS_WIN = {
-    "tor.exe", "waterfox.exe", "zen.exe", "arc.exe",
+    "tor.exe", "tor-browser", "librewolf.exe", "waterfox.exe", "zen.exe", "arc.exe",
     "floorp.exe", "mullvadbrowser.exe", "thorium.exe", "duckduckgo.exe",
 }
+
+
+def _browser_key_for_proc(proc_name: str) -> str | None:
+    """Map an OS browser process name to its specific per-browser heartbeat key (or None if unsupported)."""
+    p = proc_name.lower()
+    if p in (_UNSUPPORTED_BROWSERS_LINUX | _UNSUPPORTED_BROWSERS_WIN):
+        return None
+    if p in (_FIREFOX_PROCS_LINUX | _FIREFOX_PROCS_WIN):
+        return "firefox"
+    if "brave" in p:
+        return "brave"
+    if "edge" in p or "msedge" in p:
+        return "edge"
+    if "vivaldi" in p:
+        return "vivaldi"
+    if "opera" in p:
+        return "opera"
+    if "chromium" in p:
+        return "chromium"
+    if "chrome" in p:
+        return "chrome"
+    return None
 
 # Notable shell commands / tools worth including in the daily circumvention review
 _NOTABLE_CMD_RE = re.compile(
@@ -107,8 +132,12 @@ def is_logging_stopped_by_user() -> bool:
     return store.get_setting("logging_stopped_by_user", "0") == "1"
 
 
-def notify_logging_state(action: str, reason: str = "") -> bool:
-    """Call POST /api/v2/logging-state (immediate partner alert on stop/tamper)."""
+def notify_logging_state(action: str, reason: str = "", *, queue_on_failure: bool = True) -> bool:
+    """
+    Call POST /api/v2/logging-state (immediate partner alert on stop/tamper).
+    If offline or delivery fails, queues the alert locally in SQLite so it is
+    guaranteed to retry and deliver as soon as network returns.
+    """
     api_url, api_key = _get_api_creds()
     if not api_key:
         return False
@@ -119,21 +148,50 @@ def notify_logging_state(action: str, reason: str = "") -> bool:
             json={"action": action, "reason": reason},
             timeout=15,
         )
-        return resp.status_code == 200
+        if resp.status_code == 200:
+            return True
     except Exception as e:
         logger.warning("Failed to report logging state (%s): %s", action, e)
-        return False
+
+    if queue_on_failure:
+        try:
+            store.enqueue_alert(action, reason)
+        except Exception:
+            pass
+    return False
+
+
+def flush_pending_alerts() -> int:
+    """Retry any logging-state partner alerts that failed while offline."""
+    pending = store.fetch_pending_alerts(limit=20)
+    if not pending:
+        return 0
+    delivered_ids: list[int] = []
+    for item in pending:
+        reason = item["reason"]
+        if item["timestamp"] and "(delayed from" not in reason:
+            reason = f"{reason} (delayed from {item['timestamp'][:19]}Z)".strip()
+        if notify_logging_state(item["action"], reason, queue_on_failure=False):
+            delivered_ids.append(item["id"])
+        else:
+            break  # still offline
+    if delivered_ids:
+        store.delete_alerts(delivered_ids)
+    return len(delivered_ids)
 
 
 def sync_queued_events() -> int:
     """
     Upload buffered offline/pending events to POST /api/v2/ingest and delete
-    uploaded rows. Drains up to 10 batches (2,500 events) per cycle so a
-    multi-day offline backlog catches up promptly once Wi-Fi returns.
+    uploaded rows. Also retries any undelivered offline partner alerts first.
     """
     api_url, api_key = _get_api_creds()
     if not api_key:
         return 0
+    try:
+        flush_pending_alerts()
+    except Exception:
+        pass
 
     plat = "windows" if IS_WINDOWS else "linux"
     total_uploaded = 0
@@ -282,13 +340,26 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         return  # quiet local server
 
+    def _allowed_origin(self) -> str | None:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return None
+        if origin.startswith(("chrome-extension://", "moz-extension://", "extension://")):
+            return origin
+        return None
+
     def _send_json(self, code: int, body: dict[str, Any]) -> None:
         raw = json.dumps(body).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        allowed = self._allowed_origin()
+        if allowed:
+            self.send_header("Access-Control-Allow-Origin", allowed)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # Required by Chrome 130+ Private Network Access / Local Network Access preflights
+        self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -301,8 +372,15 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
         if clean_path == "/v2/status":
             now = time.time()
             with _hb_lock:
-                chromium_ok = (now - _extension_heartbeats.get("chromium", 0.0)) < EXTENSION_TIMEOUT_SEC
-                firefox_ok = (now - _extension_heartbeats.get("firefox", 0.0)) < EXTENSION_TIMEOUT_SEC
+                browsers_connected = {
+                    k: (now - ts) < EXTENSION_TIMEOUT_SEC
+                    for k, ts in _extension_heartbeats.items()
+                }
+                chromium_ok = any(
+                    browsers_connected.get(k, False)
+                    for k in ("chrome", "brave", "edge", "vivaldi", "opera", "chromium")
+                )
+                firefox_ok = bool(browsers_connected.get("firefox", False))
             self._send_json(
                 200,
                 {
@@ -311,20 +389,21 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
                     "logging_active": not is_logging_stopped_by_user(),
                     "chromium_connected": chromium_ok,
                     "firefox_connected": firefox_ok,
+                    "browsers_connected": browsers_connected,
                 },
             )
             return
 
         if clean_path == "/v2/chrome-update.xml":
             ext_id = store.get_setting("chromium_ext_id", "")
-            ext_ver = store.get_setting("chromium_ext_version", "2.0.0")
+            ext_ver = store.get_setting("chromium_ext_version", "2.1.0")
             if not ext_id:
                 meta_path = Path("/usr/local/share/temperance-v2/ext_meta.json")
                 if meta_path.exists():
                     try:
                         m = json.loads(meta_path.read_text(encoding="utf-8"))
                         ext_id = str(m.get("ext_id", ""))
-                        ext_ver = str(m.get("version", "2.0.0"))
+                        ext_ver = str(m.get("version", "2.1.0"))
                     except Exception:
                         pass
             if not ext_id:
@@ -362,9 +441,32 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if clean_path == "/v2/extension.xpi":
+            xpi_candidates = [
+                store.get_data_dir() / "temperance-v2.xpi",
+                Path("/usr/local/share/temperance-v2/temperance-v2.xpi"),
+            ]
+            xpi_file = next((p for p in xpi_candidates if p.exists()), None)
+            if not xpi_file:
+                self._send_json(404, {"error": "XPI not found"})
+                return
+            data = xpi_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-xpinstall")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         self._send_json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        # Reject browser web-page origins so malicious websites cannot spoof heartbeats or inject events
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and not origin.startswith(("chrome-extension://", "moz-extension://", "extension://")):
+            self._send_json(403, {"error": "forbidden origin"})
+            return
+
         length = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(min(length, 65536))
         try:
@@ -374,10 +476,11 @@ class _ExtensionHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/v2/heartbeat":
-            browser = str(data.get("browser", "chromium")).lower()
-            family = "firefox" if "firefox" in browser else "chromium"
+            browser = str(data.get("browser", "chromium")).strip().lower()
+            valid_keys = {"chrome", "brave", "edge", "vivaldi", "opera", "chromium", "firefox"}
+            key = browser if browser in valid_keys else ("firefox" if "firefox" in browser else "chromium")
             with _hb_lock:
-                _extension_heartbeats[family] = time.time()
+                _extension_heartbeats[key] = time.time()
             self._send_json(200, {"ok": True})
             return
 
@@ -576,49 +679,55 @@ def _run_window_logger() -> None:
         )
 
     while not _shutdown_event.is_set():
-        if not is_device_linked() or is_logging_stopped_by_user():
+        try:
+            if not is_device_linked() or is_logging_stopped_by_user():
+                if current_key is not None:
+                    if is_device_linked():
+                        _flush(current_key, session_start)
+                    current_key = None
+                _shutdown_event.wait(WINDOW_POLL_SEC)
+                continue
+
+            active = _get_active_window()
+            if active != current_key:
+                _flush(current_key, session_start)
+                current_key = active
+                session_start = time.time()
+            elif current_key is not None and (time.time() - session_start) >= 300:
+                # Flush long sessions every 5 minutes so data stays fresh
+                _flush(current_key, session_start)
+                session_start = time.time()
+
+            # On-device in-app screen text extraction (Steam, Discord, media/streaming, PDFs, VMs)
             if current_key is not None:
-                if is_device_linked():
-                    _flush(current_key, session_start)
-                current_key = None
-            _shutdown_event.wait(WINDOW_POLL_SEC)
-            continue
-
-        active = _get_active_window()
-        if active != current_key:
-            _flush(current_key, session_start)
-            current_key = active
-            session_start = time.time()
-        elif current_key is not None and (time.time() - session_start) >= 300:
-            # Flush long sessions every 5 minutes so data stays fresh
-            _flush(current_key, session_start)
-            session_start = time.time()
-
-        # On-device in-app screen text extraction (Steam, Discord, media/streaming, PDFs, VMs)
-        if current_key is not None:
-            app_name, title = current_key
-            now = time.time()
-            if (
-                not store.is_app_exempt(app_name, title)
-                and (now - last_ocr_ts) >= IN_APP_OCR_COOLDOWN_SEC
-                and screen_ocr.should_ocr_window(app_name, title)
-            ):
-                last_ocr_ts = now
-                ocr_text = screen_ocr.extract_screen_text()
-                if ocr_text:
-                    sig = f"{app_name}|{ocr_text[:100]}"
-                    if sig != last_ocr_sig:
-                        last_ocr_sig = sig
-                        store.enqueue_event(
-                            "ocr_snapshot",
-                            app_name=app_name,
-                            title=title or f"In-app view ({app_name})",
-                            snippet=ocr_text,
-                        )
+                app_name, title = current_key
+                now = time.time()
+                if (
+                    not store.is_app_exempt(app_name, title)
+                    and (now - last_ocr_ts) >= IN_APP_OCR_COOLDOWN_SEC
+                    and screen_ocr.should_ocr_window(app_name, title)
+                ):
+                    last_ocr_ts = now
+                    ocr_text = screen_ocr.extract_screen_text()
+                    if ocr_text:
+                        sig = f"{app_name}|{ocr_text[:100]}"
+                        if sig != last_ocr_sig:
+                            last_ocr_sig = sig
+                            store.enqueue_event(
+                                "ocr_snapshot",
+                                app_name=app_name,
+                                title=title or f"In-app view ({app_name})",
+                                snippet=ocr_text,
+                            )
+        except Exception as e:
+            logger.debug("Window logger iteration error: %s", e)
 
         _shutdown_event.wait(WINDOW_POLL_SEC)
 
-    _flush(current_key, session_start)
+    try:
+        _flush(current_key, session_start)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +738,25 @@ def _list_running_browsers() -> dict[str, list[int]]:
     found: dict[str, list[int]] = {}
     if IS_WINDOWS:
         valid = _CHROMIUM_PROCS_WIN | _FIREFOX_PROCS_WIN | _UNSUPPORTED_BROWSERS_WIN
+        try:
+            import psutil  # type: ignore
+
+            for p in psutil.process_iter(["pid", "name", "exe"]):
+                try:
+                    name = (p.info.get("name") or "").lower()
+                    if name not in valid:
+                        continue
+                    exe_path = (p.info.get("exe") or "").lower()
+                    # Windows Tor Browser ships as firefox.exe — classify it as tor-browser, NOT Firefox!
+                    if name == "firefox.exe" and ("tor browser" in exe_path or "\\tor\\" in exe_path):
+                        found.setdefault("tor-browser", []).append(int(p.info["pid"]))
+                    else:
+                        found.setdefault(name, []).append(int(p.info["pid"]))
+                except Exception:
+                    continue
+            return found
+        except Exception:
+            pass
         try:
             out = subprocess.run(
                 ["tasklist", "/FO", "CSV", "/NH"],
@@ -649,17 +777,27 @@ def _list_running_browsers() -> dict[str, list[int]]:
     else:
         valid = _CHROMIUM_PROCS_LINUX | _FIREFOX_PROCS_LINUX | _UNSUPPORTED_BROWSERS_LINUX
         try:
+            # Read full command line (`args`) in addition to `comm` so 15-char `comm` truncation
+            # (e.g. `chromium-browse`, `google-chrome-s`) and Tor Browser (`firefox.real`) never slip through.
             out = subprocess.run(
-                ["ps", "-eo", "pid,comm", "--no-headers"],
+                ["ps", "-eo", "pid,comm,args", "--no-headers"],
                 capture_output=True, text=True, timeout=5,
             ).stdout
             for line in out.splitlines():
-                parts = line.strip().split(None, 1)
-                if len(parts) != 2:
+                parts = line.strip().split(None, 2)
+                if len(parts) < 2 or not parts[0].isdigit():
                     continue
-                pid_s, comm = parts[0], parts[1].strip().lower()
-                if comm in valid and pid_s.isdigit():
-                    found.setdefault(comm, []).append(int(pid_s))
+                pid = int(parts[0])
+                comm = parts[1].strip().lower()
+                args_str = (parts[2] if len(parts) > 2 else "").lower()
+                argv0 = Path(args_str.split()[0]).name if args_str.split() else comm
+
+                if "tor-browser" in args_str or "torbrowser" in args_str or argv0 == "firefox.real":
+                    found.setdefault("tor-browser", []).append(pid)
+                elif argv0 in valid:
+                    found.setdefault(argv0, []).append(pid)
+                elif comm in valid:
+                    found.setdefault(comm, []).append(pid)
         except Exception:
             pass
     return found
@@ -723,20 +861,26 @@ def _check_unlogged_browsers() -> None:
         return
 
     with _hb_lock:
-        chromium_ok = (now - _extension_heartbeats.get("chromium", 0.0)) < EXTENSION_TIMEOUT_SEC
-        firefox_ok = (now - _extension_heartbeats.get("firefox", 0.0)) < EXTENSION_TIMEOUT_SEC
+        hb_snapshot = dict(_extension_heartbeats)
 
     for proc_name, pids in running.items():
         if store.is_app_exempt(proc_name):
             _browser_warned_at.pop(proc_name, None)
             continue
-        if proc_name in (_FIREFOX_PROCS_LINUX | _FIREFOX_PROCS_WIN):
-            satisfied = firefox_ok
-        elif proc_name in (_CHROMIUM_PROCS_LINUX | _CHROMIUM_PROCS_WIN):
-            satisfied = chromium_ok
-        else:
-            # Unsupported / privacy browser (e.g. Tor Browser) cannot host the extension
+        bkey = _browser_key_for_proc(proc_name)
+        if bkey is None:
+            # Unsupported / privacy browser (e.g. Tor Browser, LibreWolf, Waterfox, Zen)
             satisfied = False
+        else:
+            # Match THIS specific browser's heartbeat (prevents leaving Chrome open to shield Brave/Edge!)
+            # Also accept legacy generic "chromium" heartbeat for older extension v2.0.0 installs.
+            specific_ok = (now - hb_snapshot.get(bkey, 0.0)) < EXTENSION_TIMEOUT_SEC
+            legacy_chromium_ok = (
+                bkey != "firefox"
+                and (now - hb_snapshot.get("chromium", 0.0)) < EXTENSION_TIMEOUT_SEC
+                and not any(k in hb_snapshot for k in ("chrome", "brave", "edge", "vivaldi", "opera"))
+            )
+            satisfied = specific_ok or legacy_chromium_ok
 
         if satisfied:
             _browser_warned_at.pop(proc_name, None)
@@ -896,10 +1040,16 @@ def _run_system_watcher() -> None:
 
 def _run_sync_loop() -> None:
     while not _shutdown_event.is_set():
-        if not is_logging_stopped_by_user():
-            count = sync_queued_events()
-            if count:
-                logger.info("Synced %d events to Temperance webapp", count)
+        try:
+            if not is_logging_stopped_by_user():
+                count = sync_queued_events()
+                if count:
+                    logger.info("Synced %d events to Temperance webapp", count)
+            else:
+                # Still flush any pending offline stop/tamper alerts even while paused
+                flush_pending_alerts()
+        except Exception as e:
+            logger.debug("Sync loop error: %s", e)
         _shutdown_event.wait(SYNC_INTERVAL_SEC)
 
 
@@ -907,11 +1057,13 @@ def _run_sync_loop() -> None:
 # Lifecycle & Tamper Detection
 # ---------------------------------------------------------------------------
 
+_shutdown_signal_received: int | None = None
+
+
 def _handle_shutdown(signum: int, _frame: Any) -> None:
-    logger.info("Temperance v2 daemon shutting down (signal %s)", signum)
-    store.set_setting("daemon_running", "0")
-    if not is_logging_stopped_by_user():
-        sync_queued_events()
+    """Signal handler must stay non-blocking — actual flush/sync happens on main thread."""
+    global _shutdown_signal_received
+    _shutdown_signal_received = signum
     _shutdown_event.set()
 
 
@@ -956,6 +1108,24 @@ def main() -> None:
 
     logger.info("Temperance v2 logger daemon running (v%s)", CLIENT_VERSION)
     _shutdown_event.wait()
+
+    # Clean shutdown sequence on main thread (allows window_logger to flush active session!)
+    logger.info("Temperance v2 daemon shutting down (signal %s)", _shutdown_signal_received)
+    for t in threads:
+        t.join(timeout=3.0)
+
+    try:
+        if is_device_linked() and not is_logging_stopped_by_user():
+            store.enqueue_event(
+                "integrity_event",
+                app_name="temperance-daemon",
+                title="Logger daemon stopped",
+                snippet=f"The Temperance v2 background logging service received signal {_shutdown_signal_received} (system shutdown, service restart, or manual stop).",
+            )
+            sync_queued_events()
+        store.set_setting("daemon_running", "0")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

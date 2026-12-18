@@ -6,6 +6,7 @@ import { encrypt } from "@/lib/crypto";
 import { sanitizePersonalTerms } from "@/lib/pii";
 import {
   getAiUserSettings,
+  validateSafeExternalBaseUrl,
   STRICTNESS_DESCRIPTIONS,
   BYOK_PROVIDERS,
   VALID_BYOK_PROVIDERS,
@@ -126,11 +127,11 @@ export async function PUT(req: NextRequest) {
     let byokBaseUrl = existing.byok_base_url;
     if (typeof body?.byok_base_url === "string") {
       const trimmedUrl = body.byok_base_url.trim().slice(0, 300);
-      if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
-        return NextResponse.json(
-          { error: "Custom Base URL must start with http:// or https://" },
-          { status: 400 }
-        );
+      if (trimmedUrl) {
+        const urlErr = validateSafeExternalBaseUrl(trimmedUrl);
+        if (urlErr) {
+          return NextResponse.json({ error: urlErr }, { status: 400 });
+        }
       }
       byokBaseUrl = trimmedUrl || null;
     }
@@ -252,6 +253,37 @@ export async function PUT(req: NextRequest) {
           ", "
         )}.`,
         severity: "high",
+        mandatory: true,
+      });
+    }
+
+    // Notify partner if AI review provider/tier/endpoint/fallback changed (prevents silent BYOK bypass)
+    const aiChanges: string[] = [];
+    if (aiTier !== existing.ai_tier) aiChanges.push(`AI tier: ${existing.ai_tier} → ${aiTier}`);
+    if (byokProvider !== existing.byok_provider) aiChanges.push(`BYOK provider: ${existing.byok_provider} → ${byokProvider}`);
+    if ((byokBaseUrl || "") !== (existing.byok_base_url || "")) {
+      aiChanges.push(`Custom Base URL: ${existing.byok_base_url || "(none)"} → ${byokBaseUrl || "(none)"}`);
+    }
+    if ((byokModel || "") !== (existing.byok_model || "")) {
+      aiChanges.push(`Model: ${existing.byok_model || "(default)"} → ${byokModel || "(default)"}`);
+    }
+    if (Boolean(managedFallback) !== existing.managed_fallback_enabled) {
+      aiChanges.push(`Managed fallback: ${existing.managed_fallback_enabled ? "on" : "off"} → ${managedFallback ? "on" : "off"}`);
+    }
+    if (Boolean(enableGrounding) !== existing.enable_web_grounding) {
+      aiChanges.push(`Web grounding: ${existing.enable_web_grounding ? "on" : "off"} → ${enableGrounding ? "on" : "off"}`);
+    }
+    if (body?.clear_byok_key === true && existing.byok_api_key) {
+      aiChanges.push("BYOK API key was cleared");
+    }
+    if (aiChanges.length > 0) {
+      const risky =
+        aiTier === "byok" && (byokProvider === "custom" || Boolean(byokBaseUrl) || !managedFallback);
+      await dispatchImmediatePartnerAlert(user.id, {
+        subject: `${user.email} updated AI review provider settings`,
+        headline: "AI Review Configuration Changed",
+        detail: `${user.email} changed their Temperance AI review settings: ${aiChanges.join("; ")}.`,
+        severity: risky ? "high" : "info",
         mandatory: true,
       });
     }

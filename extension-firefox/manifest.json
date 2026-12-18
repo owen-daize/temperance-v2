@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Temperance Logger",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Lightweight passive activity logger for Temperance v2 daily accountability reviews",
   "permissions": [
     "tabs",
     "alarms",
-    "webNavigation"
+    "storage"
   ],
   "host_permissions": [
     "http://127.0.0.1:8080/*",

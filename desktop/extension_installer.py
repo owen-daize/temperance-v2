@@ -100,6 +100,7 @@ def detect_installed_browsers() -> list[dict[str, str]]:
             ("Firefox", "firefox", "about:debugging#/runtime/this-firefox", [
                 rf"{pf}\Mozilla Firefox\firefox.exe",
                 rf"{pf86}\Mozilla Firefox\firefox.exe",
+                rf"{local}\Mozilla Firefox\firefox.exe",
             ]),
         ]
         for name, family, ext_url, paths in checks:
@@ -152,17 +153,53 @@ def detect_installed_browsers() -> list[dict[str, str]]:
     return browsers
 
 
+def _browser_key_for_name(name: str, family: str) -> str:
+    n = name.lower()
+    if family == "firefox" or "firefox" in n:
+        return "firefox"
+    if "brave" in n:
+        return "brave"
+    if "edge" in n:
+        return "edge"
+    if "vivaldi" in n:
+        return "vivaldi"
+    if "opera" in n:
+        return "opera"
+    if "chromium" in n:
+        return "chromium"
+    return "chrome"
+
+
 def is_extension_installed_for_browser(browser: dict[str, Any]) -> bool:
-    """Return True if the Temperance extension policy / package is installed for this browser."""
+    """Return True if the Temperance extension is live (heartbeating) or policy-installed for this browser."""
     family = str(browser.get("family", "chromium"))
     name = str(browser.get("name", ""))
+    exe = str(browser.get("exe", ""))
+
+    # 1. Live heartbeat from this specific browser is ground truth (also covers unpacked/manual installs!)
+    try:
+        st = check_daemon_status()
+        connected = st.get("browsers_connected")
+        if isinstance(connected, dict):
+            key = _browser_key_for_name(name, family)
+            if connected.get(key):
+                return True
+    except Exception:
+        pass
+
+    # Flatpak browsers cannot read host /etc policy files
+    if exe.startswith("flatpak:"):
+        return False
 
     if family == "firefox":
         if IS_WINDOWS:
             for base in (
                 os.environ.get("ProgramFiles", r"C:\Program Files"),
                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                os.environ.get("LOCALAPPDATA", ""),
             ):
+                if not base:
+                    continue
                 p = Path(base) / "Mozilla Firefox" / "distribution" / "policies.json"
                 if p.exists():
                     try:
@@ -208,19 +245,22 @@ def is_extension_installed_for_browser(browser: dict[str, Any]) -> bool:
         return False
 
     policy_dir, ext_drop_dir = _LINUX_CHROMIUM_TARGETS.get(name, ("", ""))
-    if policy_dir:
-        pf = Path(policy_dir) / "temperance-v2.json"
+    candidate_policy_dirs = [policy_dir] if policy_dir else []
+    if name == "Chromium" and "/snap/" in exe:
+        candidate_policy_dirs.insert(0, "/var/snap/chromium/current/policies/managed")
+
+    cur_ext_id = store.get_setting("chromium_ext_id", "")
+    for pdir in candidate_policy_dirs:
+        pf = Path(pdir) / "temperance-v2.json"
         if pf.exists():
             try:
                 txt = pf.read_text(encoding="utf-8", errors="ignore")
-                if "chrome-update.xml" in txt or "force_installed" in txt:
+                if "chrome-update.xml" in txt and (not cur_ext_id or cur_ext_id in txt):
                     return True
             except Exception:
                 pass
-    if ext_drop_dir:
-        ext_id = store.get_setting("chromium_ext_id", "")
-        if ext_id and (Path(ext_drop_dir) / f"{ext_id}.json").exists():
-            return True
+    if ext_drop_dir and cur_ext_id and (Path(ext_drop_dir) / f"{cur_ext_id}.json").exists():
+        return True
     return False
 
 
@@ -237,14 +277,20 @@ def check_daemon_status() -> dict[str, Any]:
 
 
 def _ensure_local_extension_server() -> None:
-    """Ensure 127.0.0.1:8080 is serving /v2/chrome-update.xml & /v2/extension.crx."""
+    """
+    Ensure the persistent background daemon is running and serving
+    /v2/chrome-update.xml, /v2/extension.crx, and /v2/extension.xpi on 127.0.0.1:8080.
+    Never hijacks port 8080 inside app_ui.py permanently!
+    """
     if check_daemon_status().get("running"):
         return
     try:
-        from desktop import logger_daemon
-        t = threading.Thread(target=logger_daemon._run_local_receiver, daemon=True)
-        t.start()
-        time.sleep(0.35)
+        from desktop import service_manager
+        service_manager.ensure_daemon_service_running()
+        for _ in range(12):
+            if check_daemon_status().get("running"):
+                return
+            time.sleep(0.25)
     except Exception:
         pass
 
@@ -302,6 +348,17 @@ def _run_elevated_linux(script_body: str) -> tuple[bool, str]:
 
 def _install_chromium_linux(browser: dict[str, str], ext_dir: Path) -> dict[str, Any]:
     name = browser.get("name", "Browser")
+    exe = str(browser.get("exe", ""))
+    if exe.startswith("flatpak:"):
+        return {
+            "ok": False,
+            "error": (
+                f"{name} is installed as a sandboxed Flatpak, which cannot read host /etc policies. "
+                f"Install the native .deb/.rpm package of {name}, or load {ext_dir} manually via chrome://extensions."
+            ),
+            "path": str(ext_dir),
+        }
+
     data_dir = store.get_data_dir()
     pem_path = data_dir / "temperance-ext.pem"
     local_crx = data_dir / "temperance-v2.crx"
@@ -310,33 +367,40 @@ def _install_chromium_linux(browser: dict[str, str], ext_dir: Path) -> dict[str,
     store.set_setting("chromium_ext_id", ext_id)
     store.set_setting("chromium_ext_version", version)
 
-    # Make sure 127.0.0.1:8080 is live so Chrome/Brave can fetch the CRX immediately
+    # Ensure persistent daemon is serving 127.0.0.1:8080/v2/chrome-update.xml & extension.crx
     _ensure_local_extension_server()
 
     shared_dir = "/usr/local/share/temperance-v2"
     shared_crx = f"{shared_dir}/temperance-v2.crx"
     meta_json = json.dumps({"ext_id": ext_id, "version": version})
     ext_json = json.dumps({"external_crx": shared_crx, "external_version": version}, indent=2)
-    policy_json = json.dumps(
-        {
-            "ExtensionSettings": {
-                ext_id: {
-                    "installation_mode": "force_installed",
-                    "update_url": "http://127.0.0.1:8080/v2/chrome-update.xml",
-                    "override_update_url": True,
-                    "incognito": "spanning",
-                }
+
+    # Real Chromium anti-bypass policies: force-install extension AND disable Incognito/Guest/Tor
+    # (force-installed extensions never run in Guest Mode or Brave Tor, and Incognito is opt-in by default).
+    policy_obj: dict[str, Any] = {
+        "IncognitoModeAvailability": 1,
+        "BrowserGuestModeEnabled": False,
+        "BrowserAddPersonEnabled": False,
+        "ExtensionSettings": {
+            ext_id: {
+                "installation_mode": "force_installed",
+                "update_url": "http://127.0.0.1:8080/v2/chrome-update.xml",
+                "override_update_url": True,
             }
         },
-        indent=2,
-    )
+    }
+    if "brave" in name.lower():
+        policy_obj["TorDisabled"] = True
+
+    policy_json = json.dumps(policy_obj, indent=2)
 
     policy_dir, ext_drop_dir = _LINUX_CHROMIUM_TARGETS.get(
         name,
         ("/etc/opt/chrome/policies/managed", "/usr/share/google-chrome/extensions"),
     )
+    if name == "Chromium" and "/snap/" in exe:
+        policy_dir = "/var/snap/chromium/current/policies/managed"
 
-    # Write CRX + External Extension JSON + Managed Policy in one pkexec call
     lines = [
         f"mkdir -p {shlex.quote(shared_dir)} {shlex.quote(policy_dir)} {shlex.quote(ext_drop_dir)}",
         f"cp {shlex.quote(str(local_crx))} {shlex.quote(shared_crx)}",
@@ -359,8 +423,8 @@ def _install_chromium_linux(browser: dict[str, str], ext_dir: Path) -> dict[str,
         "ext_id": ext_id,
         "path": str(ext_dir),
         "message": (
-            f"Installed Temperance Logger directly into {name} (ID: {ext_id[:10]}…). "
-            f"Restart {name} (or open chrome://policy → Reload) — zero manual steps needed!"
+            f"Installed Temperance Logger policy into {name} (ID: {ext_id[:10]}…) and disabled "
+            f"Incognito/Guest bypasses. Restart {name} (or reload chrome://policy) to activate."
         ),
     }
 
@@ -408,65 +472,144 @@ def _install_chromium_windows(browser: dict[str, str], ext_dir: Path) -> dict[st
 
     reg_base = _WINDOWS_REG_PATHS.get(name, r"HKLM:\SOFTWARE\Policies\Google\Chrome")
     forcelist_val = f"{ext_id};http://127.0.0.1:8080/v2/chrome-update.xml"
-    ext_settings_json = json.dumps(
+    ext_entry_json = json.dumps(
         {
-            ext_id: {
-                "installation_mode": "force_installed",
-                "update_url": "http://127.0.0.1:8080/v2/chrome-update.xml",
-                "incognito": "spanning",
-            }
+            "installation_mode": "force_installed",
+            "update_url": "http://127.0.0.1:8080/v2/chrome-update.xml",
         }
     )
+    tor_line = (
+        f"Set-ItemProperty -Path '{reg_base}' -Name 'TorDisabled' -Type DWord -Value 1\n"
+        if "brave" in name.lower()
+        else ""
+    )
+
+    # Merge into ExtensionInstallForcelist & ExtensionSettings without clobbering existing entries,
+    # and enforce IncognitoModeAvailability=1 / BrowserGuestModeEnabled=0 / BrowserAddPersonEnabled=0.
     ps1 = (
         "$ErrorActionPreference = 'Stop'\n"
-        f"New-Item -Path '{reg_base}\\ExtensionInstallForcelist' -Force | Out-Null\n"
-        f"Set-ItemProperty -Path '{reg_base}\\ExtensionInstallForcelist' -Name '1' -Value '{forcelist_val}'\n"
-        f"New-Item -Path '{reg_base}' -Force | Out-Null\n"
-        "$extSettings = @'\n"
-        f"{ext_settings_json}\n"
-        "'@\n"
-        f"Set-ItemProperty -Path '{reg_base}' -Name 'ExtensionSettings' -Value $extSettings\n"
+        f"$base = '{reg_base}'\n"
+        f"$flPath = '{reg_base}\\ExtensionInstallForcelist'\n"
+        "New-Item -Path $base -Force | Out-Null\n"
+        "New-Item -Path $flPath -Force | Out-Null\n"
+        "$props = (Get-ItemProperty -Path $flPath -ErrorAction SilentlyContinue).PSObject.Properties | "
+        "Where-Object { $_.Name -match '^\\d+$' }\n"
+        "$existingSlot = $null\n"
+        "$maxSlot = 0\n"
+        "foreach ($p in $props) {\n"
+        "  $n = [int]$p.Name\n"
+        "  if ($n -gt $maxSlot) { $maxSlot = $n }\n"
+        "  if ([string]$p.Value -like '*chrome-update.xml*') { $existingSlot = $p.Name }\n"
+        "}\n"
+        "$slot = if ($existingSlot) { $existingSlot } else { [string]($maxSlot + 1) }\n"
+        f"Set-ItemProperty -Path $flPath -Name $slot -Value '{forcelist_val}'\n"
+        "$curRaw = (Get-ItemProperty -Path $base -Name 'ExtensionSettings' -ErrorAction SilentlyContinue).ExtensionSettings\n"
+        "$settings = @{}\n"
+        "if ($curRaw) {\n"
+        "  try {\n"
+        "    $parsed = $curRaw | ConvertFrom-Json\n"
+        "    foreach ($pr in $parsed.PSObject.Properties) { $settings[$pr.Name] = $pr.Value }\n"
+        "  } catch {}\n"
+        "}\n"
+        f"$entry = '{ext_entry_json}' | ConvertFrom-Json\n"
+        f"$settings['{ext_id}'] = $entry\n"
+        "$mergedJson = $settings | ConvertTo-Json -Depth 6 -Compress\n"
+        "Set-ItemProperty -Path $base -Name 'ExtensionSettings' -Value $mergedJson\n"
+        "Set-ItemProperty -Path $base -Name 'IncognitoModeAvailability' -Type DWord -Value 1\n"
+        "Set-ItemProperty -Path $base -Name 'BrowserGuestModeEnabled' -Type DWord -Value 0\n"
+        "Set-ItemProperty -Path $base -Name 'BrowserAddPersonEnabled' -Type DWord -Value 0\n"
+        + tor_line
     )
     ok, err = _run_elevated_windows_ps1(ps1)
     if ok:
+        consumer_note = (
+            " (Note: on personal non-domain Windows PCs, Chrome/Edge may ignore local update URLs — "
+            "if it doesn't appear after restarting, use Developer Mode → Load unpacked on extension-chromium/.)"
+            if name in ("Google Chrome", "Microsoft Edge")
+            else ""
+        )
         return {
             "ok": True,
             "auto_installed": True,
             "ext_id": ext_id,
             "path": str(ext_dir),
             "message": (
-                f"Force-installed Temperance Logger into {name} (including Incognito)! "
-                f"Restart {name} to activate automatically."
+                f"Installed Temperance Logger policy into {name} and disabled Incognito/Guest bypasses. "
+                f"Restart {name} to activate.{consumer_note}"
             ),
         }
     return {"ok": False, "error": err or "Windows elevation was cancelled.", "path": str(ext_dir)}
 
 
+def _merge_firefox_policies(existing_path: Path, install_url: str) -> str:
+    obj: dict[str, Any] = {}
+    if existing_path.exists():
+        try:
+            loaded = json.loads(existing_path.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(loaded, dict):
+                obj = loaded
+        except Exception:
+            obj = {}
+    policies = obj.get("policies")
+    if not isinstance(policies, dict):
+        policies = {}
+        obj["policies"] = policies
+
+    ext_settings = policies.get("ExtensionSettings")
+    if not isinstance(ext_settings, dict):
+        ext_settings = {}
+        policies["ExtensionSettings"] = ext_settings
+    ext_settings[_FIREFOX_EXT_ID] = {
+        "installation_mode": "force_installed",
+        "install_url": install_url,
+        "private_browsing": True,
+    }
+
+    extensions_sec = policies.get("Extensions")
+    if not isinstance(extensions_sec, dict):
+        extensions_sec = {}
+        policies["Extensions"] = extensions_sec
+    locked = extensions_sec.get("Locked")
+    if not isinstance(locked, list):
+        locked = []
+    if _FIREFOX_EXT_ID not in locked:
+        locked.append(_FIREFOX_EXT_ID)
+    extensions_sec["Locked"] = locked
+
+    prefs = policies.get("Preferences")
+    if not isinstance(prefs, dict):
+        prefs = {}
+        policies["Preferences"] = prefs
+    prefs["xpinstall.signatures.required"] = {"Value": False, "Status": "locked"}
+    prefs["extensions.autoDisableScopes"] = {"Value": 0, "Status": "locked"}
+
+    return json.dumps(obj, indent=2)
+
+
+def _check_firefox_is_esr(exe: str) -> bool:
+    if not exe or exe.startswith("flatpak:"):
+        return False
+    try:
+        out = subprocess.run(
+            [exe, "--version"],
+            capture_output=True, text=True, timeout=3, creationflags=_NOWIN,
+        ).stdout.lower()
+        return any(tok in out for tok in ("esr", "dev", "nightly"))
+    except Exception:
+        return False
+
+
 def _install_firefox_windows(browser: dict[str, str], ext_dir: Path) -> dict[str, Any]:
     name = browser.get("name", "Firefox")
     xpi = _build_firefox_xpi(ext_dir)
-    exe = Path(browser.get("exe", r"C:\Program Files\Mozilla Firefox\firefox.exe"))
+    _ensure_local_extension_server()
+    exe_str = browser.get("exe", r"C:\Program Files\Mozilla Firefox\firefox.exe")
+    exe = Path(exe_str)
     dist_dir = exe.parent / "distribution"
     policy_path = dist_dir / "policies.json"
-    install_url = xpi.resolve().as_uri()
 
-    policy_obj: dict[str, Any] = {
-        "policies": {
-            "ExtensionSettings": {
-                _FIREFOX_EXT_ID: {
-                    "installation_mode": "force_installed",
-                    "install_url": install_url,
-                    "private_browsing": True,
-                }
-            },
-            "Extensions": {"Locked": [_FIREFOX_EXT_ID]},
-            "Preferences": {
-                "xpinstall.signatures.required": {"Value": False, "Status": "locked"},
-                "extensions.autoDisableScopes": {"Value": 0, "Status": "locked"},
-            },
-        }
-    }
-    policy_json = json.dumps(policy_obj, indent=2)
+    # Serve over local HTTP so sandboxed / permission-restricted profiles can fetch reliably
+    policy_json = _merge_firefox_policies(policy_path, "http://127.0.0.1:8080/v2/extension.xpi")
     dist_str = str(dist_dir).replace("'", "''")
     pol_str = str(policy_path).replace("'", "''")
     ps1 = (
@@ -480,43 +623,47 @@ def _install_firefox_windows(browser: dict[str, str], ext_dir: Path) -> dict[str
     ok, err = _run_elevated_windows_ps1(ps1)
     if not ok:
         return {"ok": False, "error": f"Firefox policy install failed: {err}", "path": str(ext_dir / "manifest.json")}
+
+    is_esr = _check_firefox_is_esr(exe_str)
+    msg = (
+        f"Force-installed Temperance Logger into {name} (including Private Browsing). Restart {name} to activate."
+        if is_esr
+        else (
+            f"Installed Firefox enterprise policy + XPI. Note: standard Firefox Release requires "
+            f"Mozilla-signed add-ons for permanent installs (Firefox ESR or Chrome/Brave/Edge auto-load immediately)."
+        )
+    )
     return {
         "ok": True,
-        "auto_installed": True,
+        "auto_installed": is_esr,
         "path": str(ext_dir / "manifest.json"),
         "xpi": str(xpi),
-        "message": (
-            f"Installed Firefox enterprise policy + XPI for {name} (including Private Browsing). "
-            f"Restart {name} to apply (Firefox ESR or Chrome/Brave/Edge auto-load unsigned extensions immediately)."
-        ),
+        "message": msg,
     }
 
 
 def _install_firefox_linux(browser: dict[str, str], ext_dir: Path) -> dict[str, Any]:
     name = browser.get("name", "Firefox")
+    exe = str(browser.get("exe", "firefox"))
+    if exe.startswith("flatpak:"):
+        return {
+            "ok": False,
+            "error": (
+                "Firefox is installed as a sandboxed Flatpak, which cannot read host /etc/firefox policies. "
+                "Use native Firefox ESR or Chrome/Brave for automatic extension enforcement."
+            ),
+            "path": str(ext_dir / "manifest.json"),
+        }
+
     xpi = _build_firefox_xpi(ext_dir)
+    _ensure_local_extension_server()
     shared_dir = "/usr/local/share/temperance-v2"
     shared_xpi = f"{shared_dir}/temperance-v2.xpi"
     share_ext_dir = f"/usr/share/mozilla/extensions/{_FIREFOX_APP_GUID}"
-    policy_path = "/etc/firefox/policies/policies.json"
+    policy_path = Path("/etc/firefox/policies/policies.json")
 
-    policy_obj: dict[str, Any] = {
-        "policies": {
-            "ExtensionSettings": {
-                _FIREFOX_EXT_ID: {
-                    "installation_mode": "force_installed",
-                    "install_url": f"file://{shared_xpi}",
-                    "private_browsing": True,
-                }
-            },
-            "Extensions": {"Locked": [_FIREFOX_EXT_ID]},
-            "Preferences": {
-                "xpinstall.signatures.required": {"Value": False, "Status": "locked"},
-                "extensions.autoDisableScopes": {"Value": 0, "Status": "locked"},
-            },
-        }
-    }
-    policy_json = json.dumps(policy_obj, indent=2)
+    # Use local HTTP URL so Snap-confined Firefox can fetch the XPI (Snap blocks file:///usr/local/share/...)
+    policy_json = _merge_firefox_policies(policy_path, "http://127.0.0.1:8080/v2/extension.xpi")
 
     lines = [
         f"mkdir -p {shlex.quote(shared_dir)} {shlex.quote(share_ext_dir)} /etc/firefox/policies",
@@ -524,25 +671,15 @@ def _install_firefox_linux(browser: dict[str, str], ext_dir: Path) -> dict[str, 
         f"chmod 644 {shlex.quote(shared_xpi)}",
         f"cp {shlex.quote(str(xpi))} {shlex.quote(share_ext_dir + '/' + _FIREFOX_EXT_ID + '.xpi')}",
         f"chmod 644 {shlex.quote(share_ext_dir + '/' + _FIREFOX_EXT_ID + '.xpi')}",
-        f"cat > {shlex.quote(policy_path)} << 'EOFFP'\n{policy_json}\nEOFFP",
-        f"chmod 644 {shlex.quote(policy_path)}",
+        f"cat > {shlex.quote(str(policy_path))} << 'EOFFP'\n{policy_json}\nEOFFP",
+        f"chmod 644 {shlex.quote(str(policy_path))}",
     ]
 
     ok, err = _run_elevated_linux("\n".join(lines))
     if not ok:
         return {"ok": False, "error": f"Firefox policy install failed: {err}", "path": str(ext_dir / "manifest.json")}
 
-    # Check if standard Firefox Release (which enforces AMO signing) vs ESR/Dev
-    ver_out = ""
-    try:
-        ver_out = subprocess.run(
-            [browser.get("exe", "firefox"), "--version"],
-            capture_output=True, text=True, timeout=3,
-        ).stdout.lower()
-    except Exception:
-        pass
-    is_esr = "esr" in ver_out or "dev" in ver_out or "nightly" in ver_out
-
+    is_esr = _check_firefox_is_esr(exe)
     if is_esr:
         msg = f"Force-installed Temperance Logger into {name}! Restart {name} to activate automatically."
     else:

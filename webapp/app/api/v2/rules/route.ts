@@ -113,6 +113,17 @@ export async function POST(req: NextRequest) {
       ]
     );
 
+    // Alert partner transparently whenever a monitored user adds a general_context AI instruction
+    if (!isPartner && ruleType === "general_context") {
+      await dispatchImmediatePartnerAlert(user.id, {
+        subject: `${user.email} added an AI general context rule`,
+        headline: `New AI Context Rule: ${title}`,
+        detail: `${user.email} added a general context instruction to their daily AI review prompt: "${instruction.slice(0, 260)}"`,
+        severity: "high",
+        mandatory: true,
+      });
+    }
+
     return NextResponse.json({ ok: true });
   } catch (err: any) {
     console.error("POST /api/v2/rules error:", err);
@@ -164,15 +175,18 @@ export async function DELETE(req: NextRequest) {
       ruleId,
     ]);
 
-    // Notify partner if user removed one of their own watch_out rules
-    if (isOwner && String(rule.rule_type) === "watch_out") {
+    // Notify partner if user removed a watch_out or general_context rule
+    if (isOwner && (String(rule.rule_type) === "watch_out" || String(rule.rule_type) === "general_context")) {
       const title = decrypt(String(rule.title || ""));
+      const isWatchOut = String(rule.rule_type) === "watch_out";
       await dispatchImmediatePartnerAlert(user.id, {
-        subject: `${user.email} removed a custom watch-out rule`,
-        headline: "Custom Watch-Out Removed",
-        detail: `${user.email} removed the custom AI watch-out rule "${title}".`,
-        severity: "info",
-        mandatory: false,
+        subject: isWatchOut
+          ? `${user.email} removed a custom watch-out rule`
+          : `${user.email} removed an AI context rule`,
+        headline: isWatchOut ? "Custom Watch-Out Removed" : "AI Context Rule Removed",
+        detail: `${user.email} removed the ${isWatchOut ? "custom AI watch-out" : "AI general context"} rule "${title}".`,
+        severity: isWatchOut ? "high" : "info",
+        mandatory: true,
       });
     }
 

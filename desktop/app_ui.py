@@ -454,11 +454,16 @@ class TemperanceV2App:
 
         self._build_ui()
         self._refresh_status()
+        self.root.after(6000, self._poll_loop)
 
         if store.get_setting("web_api_key", ""):
             threading.Thread(target=self._bg_sync_exemptions, daemon=True).start()
             if not logger_daemon.is_logging_stopped_by_user():
                 threading.Thread(target=self._bg_ensure_daemon_service, daemon=True).start()
+
+    def _poll_loop(self) -> None:
+        self._refresh_status()
+        self.root.after(6000, self._poll_loop)
 
     def _bg_ensure_daemon_service(self) -> None:
         res = service_manager.ensure_daemon_service_running()
@@ -1082,25 +1087,46 @@ class TemperanceV2App:
             )
 
         if self._browsers:
-            for b in self._browsers[:3]:
-                b_name = b["name"].replace("Google ", "").replace("Microsoft ", "")
-                is_inst = bool(b.get("installed"))
-                RoundedButton(
-                    self.ext_btns,
-                    f"✓ {b_name}" if is_inst else f"+ {b_name}",
-                    lambda browser=b: self._install_browser_ext(browser),
-                    bg=C_GREEN_BG if is_inst else C_BTN_SEC,
-                    hover_bg="#123d2d" if is_inst else C_BTN_SEC_HOVER,
-                    fg=C_GREEN if is_inst else C_GOLD,
-                    border=C_GREEN_BORDER if is_inst else C_BORDER,
-                    parent_bg=C_CARD,
-                    padx=14,
-                    height=34,
-                ).pack(side="left", padx=(0, 8))
+            # Show ALL detected browsers (wrap into rows of 3 so Firefox is never hidden)
+            for idx in range(0, len(self._browsers), 3):
+                row_f = tk.Frame(self.ext_btns, bg=C_CARD)
+                row_f.pack(fill="x", pady=(0 if idx == 0 else 6, 0))
+                for b in self._browsers[idx:idx + 3]:
+                    b_name = b["name"].replace("Google ", "").replace("Microsoft ", "")
+                    is_inst = bool(b.get("installed"))
+                    RoundedButton(
+                        row_f,
+                        f"✓ {b_name}" if is_inst else f"+ {b_name}",
+                        lambda browser=b: self._install_browser_ext(browser),
+                        bg=C_GREEN_BG if is_inst else C_BTN_SEC,
+                        hover_bg="#123d2d" if is_inst else C_BTN_SEC_HOVER,
+                        fg=C_GREEN if is_inst else C_GOLD,
+                        border=C_GREEN_BORDER if is_inst else C_BORDER,
+                        parent_bg=C_CARD,
+                        padx=14,
+                        height=34,
+                    ).pack(side="left", padx=(0, 8))
+                if idx == 0:
+                    has_chromium = any(b.get("family") == "chromium" for b in self._browsers)
+                    folder_family = "chromium" if has_chromium else "firefox"
+                    RoundedButton(
+                        row_f,
+                        "Open Folder",
+                        lambda fam=folder_family: self._open_ext_folder(fam),
+                        bg=C_CARD_ALT,
+                        hover_bg=C_BTN_SEC_HOVER,
+                        fg=C_TEXT_MUTED,
+                        border=C_BORDER_SUBTLE,
+                        parent_bg=C_CARD,
+                        padx=12,
+                        height=34,
+                    ).pack(side="right")
         else:
+            row_f = tk.Frame(self.ext_btns, bg=C_CARD)
+            row_f.pack(fill="x")
             RoundedButton(
-                self.ext_btns,
-                "Open Extension Folder",
+                row_f,
+                "Open Chromium Folder",
                 lambda: self._open_ext_folder("chromium"),
                 bg=C_BTN_SEC,
                 hover_bg=C_BTN_SEC_HOVER,
@@ -1109,19 +1135,17 @@ class TemperanceV2App:
                 parent_bg=C_CARD,
                 height=34,
             ).pack(side="left", padx=(0, 8))
-
-        RoundedButton(
-            self.ext_btns,
-            "Open Folder",
-            lambda: self._open_ext_folder("chromium"),
-            bg=C_CARD_ALT,
-            hover_bg=C_BTN_SEC_HOVER,
-            fg=C_TEXT_MUTED,
-            border=C_BORDER_SUBTLE,
-            parent_bg=C_CARD,
-            padx=12,
-            height=34,
-        ).pack(side="right")
+            RoundedButton(
+                row_f,
+                "Open Firefox Folder",
+                lambda: self._open_ext_folder("firefox"),
+                bg=C_CARD_ALT,
+                hover_bg=C_BTN_SEC_HOVER,
+                fg=C_TEXT_MUTED,
+                border=C_BORDER_SUBTLE,
+                parent_bg=C_CARD,
+                height=34,
+            ).pack(side="left")
 
     def _set_ext_hint(self, text: str, fg: str) -> None:
         self.ext_hint_lbl.configure(text=text, fg=fg)
@@ -1349,21 +1373,35 @@ class TemperanceV2App:
         # Poll live daemon/extension status asynchronously
         def _poll_daemon() -> None:
             st = extension_installer.check_daemon_status()
-            if not st.get("running"):
-                txt, col = "Daemon not running", C_TEXT_DIM
-            elif st.get("chromium_connected") or st.get("firefox_connected"):
-                parts = []
-                if st.get("chromium_connected"):
-                    parts.append("Chromium")
-                if st.get("firefox_connected"):
-                    parts.append("Firefox")
-                txt, col = f"● Connected ({', '.join(parts)})", C_GREEN
+            running = bool(st.get("running"))
+            if not running:
+                txt, col = "Daemon not running", C_AMBER if linked and not stopped else C_TEXT_DIM
             else:
-                txt, col = "Not connected yet", C_AMBER
-            self.root.after(0, lambda: self.ext_status_lbl.configure(text=txt, fg=col))
+                connected = st.get("browsers_connected") or []
+                if isinstance(connected, list) and connected:
+                    labels = [str(b).capitalize() for b in connected]
+                    txt, col = f"● Connected ({', '.join(labels)})", C_GREEN
+                elif st.get("chromium_connected") or st.get("firefox_connected"):
+                    parts = []
+                    if st.get("chromium_connected"):
+                        parts.append("Chromium")
+                    if st.get("firefox_connected"):
+                        parts.append("Firefox")
+                    txt, col = f"● Connected ({', '.join(parts)})", C_GREEN
+                else:
+                    txt, col = "Not connected yet", C_AMBER
+
+            def _apply_live() -> None:
+                self.ext_status_lbl.configure(text=txt, fg=col)
+                if linked and not stopped:
+                    if running:
+                        self.status_pill.update_pill("● Active Logging", C_GREEN_BG, C_GREEN, C_GREEN_BORDER)
+                    else:
+                        self.status_pill.update_pill("● Daemon Stopped", C_AMBER_BG, C_AMBER, C_AMBER_BORDER)
+
+            self.root.after(0, _apply_live)
 
         threading.Thread(target=_poll_daemon, daemon=True).start()
-        self.root.after(6000, self._refresh_status)
 
     def _open_dashboard(self) -> None:
         base = store.get_setting("web_api_url", DEFAULT_WEB_URL).rstrip("/")
@@ -1422,18 +1460,47 @@ class TemperanceV2App:
                 e.insert(0, initial)
             return e
 
+        def _modal_feedback(msg: str, fg: str = C_RED, reenable: bool = True) -> None:
+            if not modal.winfo_exists():
+                return
+            if reenable and submit_btn_ref:
+                submit_btn_ref[0].set_disabled(False)
+            err_lbl.configure(text=msg, fg=fg)
+
         def _link_device(email: str, pwd: str, dname: str) -> None:
             base = store.get_setting("web_api_url", DEFAULT_WEB_URL).rstrip("/")
             resp = requests.post(
                 f"{base}/api/auth/device-link",
-                json={"email": email, "password": pwd, "deviceName": dname},
+                json={
+                    "email": email,
+                    "password": pwd,
+                    "deviceName": dname,
+                    "platform": "windows" if IS_WINDOWS else "linux",
+                },
                 timeout=15,
             )
             data = resp.json()
             if resp.status_code == 200 and data.get("apiKey"):
+                # If switching away from an already-linked account, flush pending events and
+                # notify the previous partner BEFORE replacing web_api_key.
+                old_key = store.get_setting("web_api_key", "")
+                if old_key and old_key != data["apiKey"]:
+                    try:
+                        logger_daemon.sync_queued_events()
+                    except Exception:
+                        pass
+                    try:
+                        logger_daemon.notify_logging_state(
+                            "stop_by_user",
+                            f"User switched Temperance account on desktop '{dname}'",
+                        )
+                    except Exception:
+                        pass
+
                 store.set_setting("web_api_url", base)
                 store.set_setting("web_api_key", data["apiKey"])
                 store.set_setting("device_name", dname)
+                store.set_setting("logging_stopped_by_user", "0")
 
                 def _ok() -> None:
                     if modal.winfo_exists():
@@ -1445,8 +1512,8 @@ class TemperanceV2App:
 
                 self.root.after(0, _ok)
             else:
-                msg = data.get("error", f"HTTP {resp.status_code}")
-                self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
+                err_msg = data.get("error", f"HTTP {resp.status_code}")
+                self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, True))
 
         def _submit() -> None:
             mode = state["mode"]
@@ -1459,14 +1526,16 @@ class TemperanceV2App:
                 if not email or not pwd:
                     err_lbl.configure(text="Email and password are required.", fg=C_RED)
                     return
-                submit_btn_ref[0].set_disabled(True)
+                if submit_btn_ref:
+                    submit_btn_ref[0].set_disabled(True)
                 err_lbl.configure(text="Signing in and linking device…", fg=C_GOLD)
 
                 def _w() -> None:
                     try:
                         _link_device(email, pwd, dname)
                     except Exception as exc:
-                        self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+                        err_msg = str(exc)
+                        self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, True))
 
                 threading.Thread(target=_w, daemon=True).start()
 
@@ -1487,7 +1556,8 @@ class TemperanceV2App:
                 state["email"] = email
                 state["password"] = pwd
                 state["device_name"] = dname
-                submit_btn_ref[0].set_disabled(True)
+                if submit_btn_ref:
+                    submit_btn_ref[0].set_disabled(True)
                 err_lbl.configure(text="Creating your Temperance account…", fg=C_GOLD)
 
                 def _w() -> None:
@@ -1502,16 +1572,19 @@ class TemperanceV2App:
                             state["pending_uid"] = int(data["userId"])
 
                             def _to_verify() -> None:
+                                if not modal.winfo_exists():
+                                    return
                                 state["mode"] = "verify"
                                 err_lbl.configure(text=f"Verification code sent to {email}.", fg=C_GREEN)
                                 _render()
 
                             self.root.after(0, _to_verify)
                         else:
-                            msg = data.get("error", f"HTTP {resp.status_code}")
-                            self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
+                            err_msg = data.get("error", f"HTTP {resp.status_code}")
+                            self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, True))
                     except Exception as exc:
-                        self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+                        err_msg = str(exc)
+                        self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, True))
 
                 threading.Thread(target=_w, daemon=True).start()
 
@@ -1521,7 +1594,8 @@ class TemperanceV2App:
                 if len(code) < 6 or not uid:
                     err_lbl.configure(text="Enter the full 6-digit verification code.", fg=C_RED)
                     return
-                submit_btn_ref[0].set_disabled(True)
+                if submit_btn_ref:
+                    submit_btn_ref[0].set_disabled(True)
                 err_lbl.configure(text="Verifying email and linking device…", fg=C_GOLD)
 
                 def _w() -> None:
@@ -1533,12 +1607,13 @@ class TemperanceV2App:
                         )
                         data = resp.json()
                         if resp.status_code != 200:
-                            msg = data.get("error", f"HTTP {resp.status_code}")
-                            self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=msg, fg=C_RED)))
+                            err_msg = data.get("error", f"HTTP {resp.status_code}")
+                            self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, True))
                             return
                         _link_device(state["email"], state["password"], state["device_name"])
                     except Exception as exc:
-                        self.root.after(0, lambda: (submit_btn_ref[0].set_disabled(False), err_lbl.configure(text=str(exc), fg=C_RED)))
+                        err_msg = str(exc)
+                        self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, True))
 
                 threading.Thread(target=_w, daemon=True).start()
 
@@ -1553,12 +1628,13 @@ class TemperanceV2App:
                 try:
                     resp = requests.put(f"{base}/api/auth/verify", json={"userId": uid}, timeout=15)
                     if resp.status_code == 200:
-                        self.root.after(0, lambda: err_lbl.configure(text="New verification code sent.", fg=C_GREEN))
+                        self.root.after(0, lambda: _modal_feedback("New verification code sent.", C_GREEN, False))
                     else:
-                        msg = resp.json().get("error", f"HTTP {resp.status_code}")
-                        self.root.after(0, lambda: err_lbl.configure(text=msg, fg=C_RED))
+                        err_msg = resp.json().get("error", f"HTTP {resp.status_code}")
+                        self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, False))
                 except Exception as exc:
-                    self.root.after(0, lambda: err_lbl.configure(text=str(exc), fg=C_RED))
+                    err_msg = str(exc)
+                    self.root.after(0, lambda m=err_msg: _modal_feedback(m, C_RED, False))
 
             threading.Thread(target=_w, daemon=True).start()
 
@@ -1650,10 +1726,14 @@ class TemperanceV2App:
         def _worker() -> None:
             n = logger_daemon.sync_queued_events()
             self._exemptions = store.get_exempt_apps()
+            sync_status = store.get_setting("last_sync_status", "")
 
             def _done() -> None:
                 self.sync_btn.set_disabled(False)
-                self._log(f"Synced {n} queued event(s).")
+                if sync_status and sync_status != "ok" and n == 0:
+                    self._log(f"Sync failed: {sync_status}")
+                else:
+                    self._log(f"Synced {n} queued event(s).")
                 self._refresh_status()
 
             self.root.after(0, _done)
@@ -1741,8 +1821,31 @@ class TemperanceV2App:
             justify="left",
         ).pack(anchor="w", pady=(8, 12))
 
-        list_frame = tk.Frame(b, bg=C_BG)
-        list_frame.pack(fill="both", expand=True)
+        list_wrap = tk.Frame(b, bg=C_BG)
+        list_wrap.pack(fill="both", expand=True)
+        audit_canvas = tk.Canvas(
+            list_wrap,
+            bg=C_BG,
+            highlightthickness=0,
+            height=min(340, max(90, len(findings[:8]) * 86)),
+        )
+        audit_scroll = ttk.Scrollbar(
+            list_wrap, orient="vertical", command=audit_canvas.yview, style="Dark.Vertical.TScrollbar"
+        )
+        list_frame = tk.Frame(audit_canvas, bg=C_BG)
+        list_frame.bind(
+            "<Configure>",
+            lambda _e: audit_canvas.configure(scrollregion=audit_canvas.bbox("all")),
+        )
+        _audit_win_id = audit_canvas.create_window((0, 0), window=list_frame, anchor="nw")
+        audit_canvas.bind(
+            "<Configure>",
+            lambda e: audit_canvas.itemconfigure(_audit_win_id, width=e.width),
+        )
+        audit_canvas.configure(yscrollcommand=audit_scroll.set)
+        audit_canvas.pack(side="left", fill="both", expand=True)
+        if len(findings) > 3:
+            audit_scroll.pack(side="right", fill="y")
 
         if not findings:
             card = tk.Frame(list_frame, bg=C_CARD, highlightbackground=C_BORDER, highlightthickness=1)
@@ -1833,9 +1936,16 @@ class TemperanceV2App:
         stopped = logger_daemon.is_logging_stopped_by_user()
         if stopped:
             store.set_setting("logging_stopped_by_user", "0")
-            threading.Thread(target=logger_daemon.notify_logging_state, args=("resume", ""), daemon=True).start()
+            def _notify_resume() -> None:
+                ok = logger_daemon.notify_logging_state("resume", "")
+                msg = (
+                    "Logging resumed (partner notified)."
+                    if ok
+                    else "Logging resumed (offline — partner alert queued for immediate delivery when online)."
+                )
+                self.root.after(0, lambda m=msg: self._log(m))
+            threading.Thread(target=_notify_resume, daemon=True).start()
             threading.Thread(target=self._bg_ensure_daemon_service, daemon=True).start()
-            self._log("Logging resumed (partner notified).")
             self._refresh_status()
             return
 
@@ -1867,8 +1977,15 @@ class TemperanceV2App:
             reason = reason_e.get().strip()
             modal.destroy()
             store.set_setting("logging_stopped_by_user", "1")
-            threading.Thread(target=logger_daemon.notify_logging_state, args=("stop_by_user", reason), daemon=True).start()
-            self._log("Logging ended. Immediate alert sent to partner.")
+            def _notify_stop() -> None:
+                ok = logger_daemon.notify_logging_state("stop_by_user", reason)
+                msg = (
+                    "Logging ended. Immediate alert sent to partner."
+                    if ok
+                    else "Logging ended. Offline — partner alert queued for immediate delivery once online."
+                )
+                self.root.after(0, lambda m=msg: self._log(m))
+            threading.Thread(target=_notify_stop, daemon=True).start()
             self._refresh_status()
 
         RoundedButton(row, "End Logging & Alert Partner", _confirm, bg=C_RED_BTN, hover_bg=C_RED_BTN_HOVER, fg="#ffffff", parent_bg=C_BG, width=215, height=36).pack(side="right")

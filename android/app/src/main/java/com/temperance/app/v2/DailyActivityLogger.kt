@@ -49,10 +49,10 @@ class DailyActivityLogger(
     private var lastSignature: String = ""
     private var lastEventMs: Long = 0L
     private var lastOcrMs: Long = 0L
+    private val lastSecureFlagAlertMs = mutableMapOf<String, Long>()
 
-    @Volatile
-    var isStoppedByUser: Boolean = false
-        private set
+    val isStoppedByUser: Boolean
+        get() = webSync.isStoppedByUser
 
     @Volatile
     var lastSyncMs: Long = 0L
@@ -98,8 +98,8 @@ class DailyActivityLogger(
         val now = System.currentTimeMillis()
         val pkg = snapshot.packageName
         val pkgLower = pkg.lowercase()
-        // Respect user-configured app exemptions synced from /api/v2/exemptions (partner already notified)
-        if (webSync.cachedExemptPackages.any { ex -> pkgLower == ex || (ex.length >= 4 && pkgLower.contains(ex)) }) {
+        // Respect user-configured app exemptions synced from /api/v2/exemptions (exact package match only)
+        if (pkgLower in webSync.cachedExemptPackages) {
             return
         }
         val url = snapshot.url?.trim()?.take(400)
@@ -129,6 +129,7 @@ class DailyActivityLogger(
                     buffer.lastOrNull()?.let { prev ->
                         val cur = (prev["duration_sec"] as? Number)?.toInt() ?: 0
                         prev["duration_sec"] = (cur + elapsedSec).coerceAtMost(3600)
+                        persistQueueLocked()
                     }
                 }
                 lastEventMs = now
@@ -141,8 +142,9 @@ class DailyActivityLogger(
             lock.withLock {
                 buffer.lastOrNull()?.let { prev ->
                     val cur = (prev["duration_sec"] as? Number)?.toInt() ?: 0
-                    if (cur == 0) {
-                        prev["duration_sec"] = elapsedSec
+                    if (cur <= 1) {
+                        prev["duration_sec"] = elapsedSec.coerceAtMost(3600)
+                        persistQueueLocked()
                     }
                 }
             }
@@ -170,21 +172,34 @@ class DailyActivityLogger(
         // on-device ML Kit OCR on a battery-friendly cooldown (25s).
         if (!sensitive && textSample.length < 40 && (now - lastOcrMs) >= OCR_COOLDOWN_MS) {
             lastOcrMs = now
-            val rawOcr = ScreenTextOcrExtractor.captureAndExtractText()
-            val ocrText = PiiScrubber.scrubText(rawOcr, pTerms, scrubOn)
-            if (!ocrText.isNullOrBlank()) {
-                enqueue(
-                    mutableMapOf(
-                        "timestamp" to Instant.now().toString(),
-                        "event_type" to "ocr_snapshot",
-                        "app_name" to pkg,
-                        "domain" to domain,
-                        "title" to "On-screen text ($pkg)",
-                        "snippet" to ocrText,
-                        "duration_sec" to 1,
+            val ocrOutcome = ScreenTextOcrExtractor.captureAndExtractResult()
+            if (ocrOutcome.secureWindowBlocked && isBrowserPackage(pkgLower)) {
+                val prevAlert = lastSecureFlagAlertMs[pkgLower] ?: 0L
+                if (now - prevAlert >= SECURE_FLAG_ALERT_COOLDOWN_MS) {
+                    lastSecureFlagAlertMs[pkgLower] = now
+                    recordSystemOrIntegrityEvent(
+                        eventType = "integrity_event",
+                        appName = pkg,
+                        title = "Private/Incognito browser screen detected ($pkg)",
+                        snippet = "Android FLAG_SECURE blocked screen capture inside browser package '$pkg' (typically Incognito / Private browsing mode).",
                     )
-                )
-                Log.i(TAG, "Captured ocr_snapshot app=$pkg ocrLen=${ocrText.length} queued=$queuedCount")
+                }
+            } else {
+                val ocrText = PiiScrubber.scrubText(ocrOutcome.text, pTerms, scrubOn)
+                if (!ocrText.isNullOrBlank()) {
+                    enqueue(
+                        mutableMapOf(
+                            "timestamp" to Instant.now().toString(),
+                            "event_type" to "ocr_snapshot",
+                            "app_name" to pkg,
+                            "domain" to domain,
+                            "title" to "On-screen text ($pkg)",
+                            "snippet" to ocrText,
+                            "duration_sec" to 1,
+                        )
+                    )
+                    Log.i(TAG, "Captured ocr_snapshot app=$pkg ocrLen=${ocrText.length} queued=$queuedCount")
+                }
             }
         }
     }
@@ -210,13 +225,13 @@ class DailyActivityLogger(
 
     /** Voluntarily stop logging — immediately alerts the partner via `/api/v2/logging-state`. */
     suspend fun stopLoggingByUser(reason: String = ""): Boolean {
-        isStoppedByUser = true
+        webSync.isStoppedByUser = true
         return webSync.reportLoggingState("stop_by_user", reason)
     }
 
     /** Resume logging and notify partner. */
     suspend fun resumeLogging(): Boolean {
-        isStoppedByUser = false
+        webSync.isStoppedByUser = false
         return webSync.reportLoggingState("resume", "")
     }
 
@@ -330,14 +345,22 @@ class DailyActivityLogger(
         }
     }
 
+    private fun isBrowserPackage(pkgLower: String): Boolean =
+        BROWSER_PKG_KEYWORDS.any { pkgLower.contains(it) }
+
     companion object {
         private const val TAG = "DailyActivityLogger"
         private const val QUEUE_FILENAME = "v2_event_queue.jsonl"
         private const val DEDUP_WINDOW_MS = 12_000L
         private const val MAX_DWELL_DELTA_SEC = 180L
         private const val OCR_COOLDOWN_MS = 25_000L
+        private const val SECURE_FLAG_ALERT_COOLDOWN_MS = 5 * 60 * 1000L
         private const val MAX_BUFFER_SIZE = 5_000
         private const val UPLOAD_BATCH_SIZE = 250
         private const val MAX_BATCHES_PER_FLUSH = 20
+        private val BROWSER_PKG_KEYWORDS = listOf(
+            "chrome", "brave", "firefox", "mozilla", "edge", "opera", "vivaldi",
+            "duckduckgo", "torbrowser", "browser", "sbrowser", "kiwibrowser", "focus",
+        )
     }
 }

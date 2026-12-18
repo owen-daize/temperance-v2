@@ -10,29 +10,65 @@ export async function POST(req: NextRequest) {
   let body: any = {};
   try { body = await req.json(); } catch { /* empty body OK for backward compat */ }
 
-  // Determine who to unlink based on context
+  // Determine who to unlink based on context (always verified against DB — never trust body.userId blindly!)
   let monitoredUserId: number | null = null;
   let partnerId: number | null = null;
 
   if (body.userId) {
-    // Partner removing a specific monitored user
-    monitoredUserId = body.userId;
+    // Partner removing a specific monitored user — verify actual partnership link in DB
+    const requestedId = Number(body.userId);
+    const verifiedLink = await queryOne(
+      `SELECT 1 FROM partner_links WHERE user_id = ? AND partner_id = ?
+       UNION
+       SELECT 1 FROM users WHERE id = ? AND partner_id = ?
+       LIMIT 1`,
+      [requestedId, user.id, requestedId, user.id]
+    );
+    if (!verifiedLink) {
+      return NextResponse.json({ error: "No partnership link found for that user" }, { status: 403 });
+    }
+    monitoredUserId = requestedId;
     partnerId = user.id;
+  } else if (body.partnerId) {
+    // Monitored user removing a specific partner — verify actual partnership link in DB
+    const requestedPid = Number(body.partnerId);
+    const verifiedLink = await queryOne(
+      `SELECT 1 FROM partner_links WHERE user_id = ? AND partner_id = ?
+       UNION
+       SELECT 1 FROM users WHERE id = ? AND partner_id = ?
+       LIMIT 1`,
+      [user.id, requestedPid, user.id, requestedPid]
+    );
+    if (!verifiedLink) {
+      return NextResponse.json({ error: "No partnership link found for that partner" }, { status: 403 });
+    }
+    monitoredUserId = user.id;
+    partnerId = requestedPid;
   } else if (user.role === "partner") {
-    // Partner mode, no userId specified — find linked user via partner_links
+    // Partner mode, no userId specified — find linked user via partner_links or legacy users.partner_id
     const link = await queryOne(
-      "SELECT user_id FROM partner_links WHERE partner_id = ? LIMIT 1",
-      [user.id]
+      `SELECT user_id FROM partner_links WHERE partner_id = ?
+       UNION
+       SELECT id as user_id FROM users WHERE partner_id = ?
+       LIMIT 1`,
+      [user.id, user.id]
     );
     if (link) {
       monitoredUserId = Number(link.user_id);
       partnerId = user.id;
     }
   } else {
-    // User mode — removing their own partner
-    if (user.partner_id) {
+    // User mode — look up actual linked partner from DB (JWT does not carry partner_id)
+    const link = await queryOne(
+      `SELECT partner_id FROM partner_links WHERE user_id = ?
+       UNION
+       SELECT partner_id FROM users WHERE id = ? AND partner_id IS NOT NULL
+       LIMIT 1`,
+      [user.id, user.id]
+    );
+    if (link?.partner_id) {
       monitoredUserId = user.id;
-      partnerId = Number(user.partner_id);
+      partnerId = Number(link.partner_id);
     }
   }
 

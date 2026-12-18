@@ -1,11 +1,14 @@
 """
-Temperance v2 — CRX3 Extension Packer (pure Python stdlib + OpenSSL CLI).
+Temperance v2 — CRX3 Extension Packer (pure Python via `cryptography` with OpenSSL CLI fallback).
 
 Generates a local RSA-2048 signing key on first run, normalizes the packed
 manifest.json so its update_url points at the local Temperance daemon
 (`http://127.0.0.1:8080/v2/chrome-update.xml`) with no conflicting static key,
 and writes a signed CRX3 archive that Chromium browsers (Chrome, Brave, Edge,
-Chromium, Vivaldi, Opera) accept for instant force-installation via Managed Policy.
+Chromium, Vivaldi, Opera) accept for force-installation via Managed Policy.
+
+Using `cryptography` works out-of-the-box on stock Windows 10/11 and Linux
+without requiring an external `openssl.exe` binary.
 """
 
 from __future__ import annotations
@@ -53,15 +56,43 @@ def _find_openssl() -> str | None:
     return None
 
 
+def _has_python_crypto() -> bool:
+    try:
+        import cryptography  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def ensure_signing_key(pem_path: Path) -> Path:
     """Create a local 2048-bit RSA key for CRX3 signing if one does not exist."""
     pem_path.parent.mkdir(parents=True, exist_ok=True)
     if pem_path.exists() and pem_path.stat().st_size > 200:
         return pem_path
 
+    if _has_python_crypto():
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem_bytes = key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        pem_path.write_bytes(pem_bytes)
+        try:
+            os.chmod(pem_path, 0o600)
+        except Exception:
+            pass
+        return pem_path
+
     openssl = _find_openssl()
     if not openssl:
-        raise RuntimeError("openssl CLI not found (needed to sign CRX3)")
+        raise RuntimeError(
+            "Neither Python 'cryptography' nor 'openssl' CLI is installed (needed to sign CRX3). "
+            "Run: pip install cryptography"
+        )
 
     res = subprocess.run(
         [openssl, "genrsa", "-out", str(pem_path), "2048"],
@@ -78,9 +109,18 @@ def ensure_signing_key(pem_path: Path) -> Path:
 
 
 def _get_der_public_key(pem_path: Path) -> bytes:
+    if _has_python_crypto():
+        from cryptography.hazmat.primitives import serialization
+
+        key = serialization.load_pem_private_key(pem_path.read_bytes(), password=None)
+        return key.public_key().public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
     openssl = _find_openssl()
     if not openssl:
-        raise RuntimeError("openssl CLI not found")
+        raise RuntimeError("Neither Python 'cryptography' nor 'openssl' CLI is available")
     res = subprocess.run(
         [openssl, "rsa", "-in", str(pem_path), "-pubout", "-outform", "DER"],
         capture_output=True,
@@ -92,9 +132,16 @@ def _get_der_public_key(pem_path: Path) -> bytes:
 
 
 def _sign_data(pem_path: Path, data: bytes) -> bytes:
+    if _has_python_crypto():
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        key = serialization.load_pem_private_key(pem_path.read_bytes(), password=None)
+        return key.sign(data, padding.PKCS1v15(), hashes.SHA256())
+
     openssl = _find_openssl()
     if not openssl:
-        raise RuntimeError("openssl CLI not found")
+        raise RuntimeError("Neither Python 'cryptography' nor 'openssl' CLI is available")
     res = subprocess.run(
         [openssl, "dgst", "-sha256", "-sign", str(pem_path)],
         input=data,
@@ -117,7 +164,7 @@ def _create_normalized_zip(
     extension_dir: Path,
     local_update_url: str = "http://127.0.0.1:8080/v2/chrome-update.xml",
 ) -> tuple[bytes, str]:
-    version = "2.0.0"
+    version = "2.1.0"
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
         tmp_path = tmp.name
 
@@ -133,8 +180,7 @@ def _create_normalized_zip(
                     if arc_name == "manifest.json":
                         with open(full_path, "r", encoding="utf-8") as mf:
                             manifest = json.load(mf)
-                        version = str(manifest.get("version", "2.0.0"))
-                        # Remove static key so Chromium derives ID cleanly from our CRX3 signature
+                        version = str(manifest.get("version", "2.1.0"))
                         manifest.pop("key", None)
                         manifest["update_url"] = local_update_url
                         zf.writestr("manifest.json", json.dumps(manifest, indent=2))

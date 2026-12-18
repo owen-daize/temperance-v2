@@ -63,10 +63,10 @@ set "TEMPERANCE_V2_DATA_DIR=%DATA_DIR%"
 set "PYTHONPATH=%INSTALL_DIR%"
 "%INSTALL_DIR%\venv\Scripts\python.exe" -m desktop.service_manager --install --data-dir "%DATA_DIR%"
 
-REM Create Desktop shortcut for sleek status/setup UI with consistent app icon
-powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; $s=$ws.CreateShortcut([Environment]::GetFolderPath('CommonDesktopDirectory') + '\Temperance.lnk'); $s.TargetPath='%INSTALL_DIR%\TemperanceV2.bat'; $s.WorkingDirectory='%INSTALL_DIR%'; $s.IconLocation='%INSTALL_DIR%\desktop\assets\temperance.ico'; $s.Save()"
+REM Create Desktop AND all-users Start Menu shortcuts pointing to TemperanceV2.bat
+powershell -NoProfile -Command "$ws=New-Object -ComObject WScript.Shell; foreach ($dir in @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))) { if ($dir) { $s=$ws.CreateShortcut($dir + '\Temperance.lnk'); $s.TargetPath='%INSTALL_DIR%\TemperanceV2.bat'; $s.WorkingDirectory='%INSTALL_DIR%'; $s.IconLocation='%INSTALL_DIR%\desktop\assets\temperance.ico'; $s.Save() } }"
 
 echo.
 echo Temperance v2 installed and running!
-echo Open "Temperance v2" on your Desktop to link your account and run the First-Time Readiness Audit.
+echo Open "Temperance" from your Start Menu or Desktop to link your account and run the First-Time Readiness Audit.
 pause

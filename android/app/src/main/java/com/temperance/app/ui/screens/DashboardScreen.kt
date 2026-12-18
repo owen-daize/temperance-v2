@@ -287,10 +287,15 @@ fun DashboardScreen(
                     onClick = {
                         busy = true
                         scope.launch {
-                            TemperanceMonitorService.currentLogger?.resumeLogging()
+                            app.config.v2StoppedByUser = false
+                            val sent = TemperanceMonitorService.currentLogger?.resumeLogging()
                                 ?: webSync.reportLoggingState("resume", "")
                             onStoppedChanged(false)
-                            statusMessage = "Logging resumed (partner notified)."
+                            statusMessage = if (sent) {
+                                "Logging resumed (partner notified)."
+                            } else {
+                                "Logging resumed (offline — will notify partner on reconnect)."
+                            }
                             busy = false
                         }
                     },
@@ -333,11 +338,16 @@ fun DashboardScreen(
                         showStopDialog = false
                         busy = true
                         scope.launch {
-                            TemperanceMonitorService.currentLogger?.stopLoggingByUser(stopReason)
+                            app.config.v2StoppedByUser = true
+                            val sent = TemperanceMonitorService.currentLogger?.stopLoggingByUser(stopReason)
                                 ?: webSync.reportLoggingState("stop_by_user", stopReason)
                             onStoppedChanged(true)
                             stopReason = ""
-                            statusMessage = "Logging paused. Immediate alert sent to partner."
+                            statusMessage = if (sent) {
+                                "Logging paused. Immediate alert sent to partner."
+                            } else {
+                                "Logging paused (offline — will notify partner on reconnect)."
+                            }
                             busy = false
                         }
                     },

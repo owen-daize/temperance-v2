@@ -100,23 +100,39 @@ def _get_rapid_ocr() -> Any:
 
 
 def _capture_screen_pil() -> Any:
-    """Capture the active desktop display strictly in memory as a PIL Image."""
+    """Capture the active desktop (all monitors) strictly in memory as a PIL Image."""
     try:
-        import mss
+        import io
+        import shutil
+        import subprocess
         from PIL import Image
+
+        # Wayland compositors (Hyprland / Sway / wlroots): capture directly to stdout via grim (zero temp files)
+        if not IS_WINDOWS and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland"):
+            if shutil.which("grim"):
+                res = subprocess.run(["grim", "-t", "jpeg", "-q", "75", "-"], capture_output=True, timeout=3)
+                if res.returncode == 0 and res.stdout:
+                    img = Image.open(io.BytesIO(res.stdout))
+                    img.load()
+                    if img.width > 2200:
+                        scale = 2200 / img.width
+                        img = img.resize((2200, int(img.height * scale)))
+                    return img
+
+        import mss
 
         if not IS_WINDOWS and "DISPLAY" not in os.environ:
             os.environ["DISPLAY"] = ":0"
 
         with mss.mss() as sct:
-            # Monitor 1 is the primary display (index 0 is the combined virtual bounding box)
-            mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            # Monitor 0 is the combined virtual desktop across ALL connected displays
+            # (prevents dragging Steam/Discord/media onto a second monitor to evade OCR).
+            mon = sct.monitors[0]
             shot = sct.grab(mon)
             img = Image.frombytes("RGB", shot.size, shot.rgb)
-            # Downscale huge 4K monitors slightly for faster OCR while keeping text crisp
-            if img.width > 1920:
-                scale = 1920 / img.width
-                img = img.resize((1920, int(img.height * scale)))
+            if img.width > 2400:
+                scale = 2400 / img.width
+                img = img.resize((2400, int(img.height * scale)))
             return img
     except Exception as e:
         logger.debug("Screen capture skipped: %s", e)

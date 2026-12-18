@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, verifyPassword } from "@/lib/auth";
 import { queryOne, execute } from "@/lib/db";
-import { sendPartnerRemovedEmail } from "@/lib/email";
+import { dispatchImmediatePartnerAlert, getLinkedPartners } from "@/lib/notify";
 import { cookies } from "next/headers";
 
 /**
@@ -42,29 +42,26 @@ export async function DELETE(req: NextRequest) {
     }
 
     const userEmail = String(fullUser.email);
-    const partnerId = fullUser.partner_id ? Number(fullUser.partner_id) : null;
+    const linkedPartners = await getLinkedPartners(user.id);
 
-    // If user has a partner, unlink and notify
-    if (partnerId) {
-      const partner = await queryOne("SELECT email FROM users WHERE id = ?", [partnerId]);
+    // Notify ALL linked accountability partners (partner_links + legacy partner_id, email + push)
+    // BEFORE deleting partner_links rows.
+    if (linkedPartners.length > 0) {
+      try {
+        await dispatchImmediatePartnerAlert(user.id, {
+          subject: `Temperance: ${userEmail} deleted their account`,
+          headline: `Account Deleted (${userEmail})`,
+          detail: `${userEmail} permanently deleted their Temperance account. All device logging and accountability reports for this account have ended.`,
+          severity: "high",
+          mandatory: true,
+        });
+      } catch (notifyErr) {
+        console.error("Failed to send partner account-deletion alert:", notifyErr);
+      }
 
-      // Unlink partner's side
-      await execute("UPDATE users SET partner_id = NULL WHERE id = ?", [partnerId]);
-
-      // Trigger sync on partner's devices
-      await execute("UPDATE devices SET sync_requested = 1 WHERE user_id = ?", [partnerId]);
-
-      // Send alert email to partner
-      if (partner?.email) {
-        try {
-          await sendPartnerRemovedEmail(
-            String(partner.email),
-            userEmail,
-            userEmail + " (account deleted)"
-          );
-        } catch (emailErr) {
-          console.error("Failed to send partner notification:", emailErr);
-        }
+      for (const p of linkedPartners) {
+        await execute("UPDATE users SET partner_id = NULL WHERE id = ? AND partner_id = ?", [p.id, user.id]);
+        await execute("UPDATE devices SET sync_requested = 1 WHERE user_id = ?", [p.id]);
       }
     }
 

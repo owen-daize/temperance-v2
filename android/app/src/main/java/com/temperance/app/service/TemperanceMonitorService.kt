@@ -3,17 +3,20 @@ package com.temperance.app.service
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.temperance.app.R
 import com.temperance.app.TemperanceApplication
 import com.temperance.app.data.ConfigRepository
 import com.temperance.app.data.WebSyncClient
+import com.temperance.app.receivers.PackageEventReceiver
 import com.temperance.app.ui.MainActivity
 import com.temperance.app.v2.DailyActivityLogger
 import com.temperance.shared.update.AppUpdater
@@ -40,6 +43,7 @@ class TemperanceMonitorService : LifecycleService() {
     private lateinit var webSync: WebSyncClient
     private lateinit var logger: DailyActivityLogger
     private lateinit var appUpdater: AppUpdater
+    private var packageEventReceiver: PackageEventReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -52,6 +56,7 @@ class TemperanceMonitorService : LifecycleService() {
         appUpdater = AppUpdater(applicationContext, "temperance", apiToken = { config.webSyncToken })
 
         startForegroundNotification()
+        registerPackageReceiver()
         ServiceWatchdogWorker.schedulePeriodic(applicationContext)
         startPassiveLoggingPipeline()
         startSyncLoop()
@@ -61,13 +66,40 @@ class TemperanceMonitorService : LifecycleService() {
 
     override fun onDestroy() {
         isRunning = false
+        packageEventReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: Exception) {}
+            packageEventReceiver = null
+        }
         super.onDestroy()
         if (currentLogger === logger) {
             currentLogger = null
         }
         // If not voluntarily stopped, schedule watchdog restart so OEM kills don't leave it dead
-        if (webSync.isLinked() && !logger.isStoppedByUser) {
+        if (webSync.isLinked() && !config.v2StoppedByUser) {
             ServiceWatchdogWorker.scheduleImmediateRestart(applicationContext, delaySeconds = 5L)
+        }
+    }
+
+    private fun registerPackageReceiver() {
+        // Android 8+ blocks manifest-declared implicit broadcasts for PACKAGE_ADDED/REMOVED;
+        // dynamically registering inside the always-on foreground service restores install detection.
+        try {
+            val receiver = PackageEventReceiver()
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            packageEventReceiver = receiver
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register dynamic PackageEventReceiver: ${e.message}")
         }
     }
 
@@ -115,8 +147,9 @@ class TemperanceMonitorService : LifecycleService() {
             } else {
                 startForeground(NOTIFICATION_ID, n)
             }
-        } catch (e: SecurityException) {
+        } catch (e: Exception) {
             Log.e(TAG, "Failed to start foreground service: ${e.message}")
+            isRunning = false
             stopSelf()
         }
     }
@@ -154,20 +187,37 @@ class TemperanceMonitorService : LifecycleService() {
     private fun startIntegrityWatchLoop() {
         lifecycleScope.launch(Dispatchers.IO) {
             var alertedMissingA11y = false
+            var loggedMissingA11yLocally = false
             // Give Android 45s after boot/start for accessibility service to bind
             delay(45_000L)
             while (true) {
                 val connected = TemperanceAccessibilityService.current != null
                 if (!webSync.isLinked()) {
                     alertedMissingA11y = false
-                } else if (!connected && !logger.isStoppedByUser && !alertedMissingA11y) {
-                    alertedMissingA11y = true
-                    webSync.reportLoggingState(
-                        "tamper_alert",
-                        "Temperance Accessibility Service is disconnected on Android — screen activity cannot be logged until re-enabled.",
-                    )
+                    loggedMissingA11yLocally = false
+                } else if (!connected && !config.v2StoppedByUser) {
+                    if (!loggedMissingA11yLocally) {
+                        loggedMissingA11yLocally = true
+                        logger.recordSystemOrIntegrityEvent(
+                            eventType = "integrity_event",
+                            appName = "temperance-android",
+                            title = "Accessibility Service disconnected",
+                            snippet = "Temperance Accessibility Service is disconnected on Android — screen activity cannot be logged until re-enabled.",
+                        )
+                    }
+                    if (!alertedMissingA11y) {
+                        val sent = webSync.reportLoggingState(
+                            "tamper_alert",
+                            "Temperance Accessibility Service is disconnected on Android — screen activity cannot be logged until re-enabled.",
+                        )
+                        // Only mark alerted once the server actually accepts it; retry next cycle if offline
+                        if (sent) {
+                            alertedMissingA11y = true
+                        }
+                    }
                 } else if (connected) {
                     alertedMissingA11y = false
+                    loggedMissingA11yLocally = false
                 }
                 delay(60_000L)
             }
@@ -179,7 +229,8 @@ class TemperanceMonitorService : LifecycleService() {
             while (true) {
                 try {
                     if (appUpdater.shouldCheck()) {
-                        appUpdater.checkAndUpdate()
+                        // Notification-only from background service (Android 10+ blocks background startActivity)
+                        appUpdater.checkAndDownload(autoLaunchInstall = false)
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Update check failed", e)

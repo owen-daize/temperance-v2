@@ -55,11 +55,15 @@ export async function POST(req: NextRequest) {
     const clientVersion =
       typeof body?.client_version === "string" ? body.client_version.slice(0, 32) : null;
 
-    // Update device heartbeat + metadata (and mark active on successful ingest)
+    // Update device heartbeat + metadata WITHOUT silently clearing 'stopped_by_user'
+    // (only an explicit POST /api/v2/logging-state { action: "resume" } resumes logging).
     await execute(
       `UPDATE devices
        SET last_seen = ?,
-           logging_status = 'active',
+           logging_status = CASE
+             WHEN logging_status = 'stopped_by_user' THEN 'stopped_by_user'
+             ELSE 'active'
+           END,
            platform = COALESCE(?, platform),
            client_version = COALESCE(?, client_version)
        WHERE id = ?`,
@@ -106,7 +110,19 @@ export async function POST(req: NextRequest) {
       const eventType = String(ev?.event_type || "");
       if (!VALID_EVENT_TYPES.has(eventType)) continue;
 
-      const ts = typeof ev?.timestamp === "string" && ev.timestamp ? ev.timestamp : now;
+      // Validate & clamp client timestamp so backdated/future clocks cannot dodge review windows
+      const nowMs = Date.now();
+      let ts = now;
+      if (typeof ev?.timestamp === "string" && ev.timestamp) {
+        const parsedMs = Date.parse(ev.timestamp);
+        if (
+          Number.isFinite(parsedMs) &&
+          parsedMs >= nowMs - 14 * 24 * 60 * 60 * 1000 &&
+          parsedMs <= nowMs + 15 * 60 * 1000
+        ) {
+          ts = new Date(parsedMs).toISOString();
+        }
+      }
       const appName = typeof ev?.app_name === "string" ? ev.app_name.slice(0, 120) : null;
       const domain = typeof ev?.domain === "string" ? ev.domain.slice(0, 200) : null;
       const cleanTitle =

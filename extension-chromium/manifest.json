@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Temperance Logger",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "update_url": "https://temperance-app.vercel.app/api/extension/updates.xml",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7Jd+yAi1yQRi+NkVLdj8dh1+gxtVbYD8ULkZ5zMQ3Bbs0US2UgQXVu4NulxsjubS6C7kCjXVnlJyJVkdB6RvMOyy1MyZyS1QXr5JAOFQVnzqwjdXuMstibzzB8c9FsAhriT+RDlSqk1NaiJBWID8PBrg6LQUk0kql0ohadgCW2epSTlA+QkTM4ol8MwElslgdBeYeOW9KD7t7EprUE5LAVNxB5UHSH18JGHKAVWdK0FVnLRkE6dVKhtjRbXipfE3czFU5ClpWn2dr6N8SehQ///Ptv7/ZPKszlq8fxjBiFmWdnufFTo6RGksOZqWrI73TcLTUTOfDP1MHtHuE/ebZQIDAQAB",
   "description": "Lightweight passive activity logger for Temperance v2 daily accountability reviews",
   "permissions": [
     "tabs",
     "alarms",
-    "webNavigation"
+    "storage"
   ],
   "host_permissions": [
     "http://127.0.0.1:8080/*",

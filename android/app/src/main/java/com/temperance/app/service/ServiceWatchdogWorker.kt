@@ -32,25 +32,37 @@ class ServiceWatchdogWorker(
         val webSync = WebSyncClient(app.config)
 
         if (!TemperanceMonitorService.isRunning) {
-            Log.w(TAG, "Watchdog detected monitor service not running — restarting")
+            Log.w(TAG, "Watchdog detected monitor service not running — attempting restart")
             val svc = Intent(applicationContext, TemperanceMonitorService::class.java)
+            // Prefer starting from an active AccessibilityService context (exempt from Android 12+ FGS BAL)
+            val starterCtx: Context = TemperanceAccessibilityService.current ?: applicationContext
+            var restarted = false
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    applicationContext.startForegroundService(svc)
+                    starterCtx.startForegroundService(svc)
                 } else {
-                    applicationContext.startService(svc)
+                    starterCtx.startService(svc)
                 }
+                restarted = true
             } catch (e: Exception) {
                 Log.w(TAG, "Watchdog failed to start foreground service: ${e.message}")
             }
 
-            if (webSync.isLinked() && TemperanceMonitorService.currentLogger?.isStoppedByUser != true) {
-                try {
-                    webSync.reportLoggingState(
-                        "tamper_alert",
-                        "Temperance Android monitor service was stopped or killed by the system and auto-restarted by the watchdog.",
-                    )
-                } catch (_: Exception) {
+            if (webSync.isLinked() && !app.config.v2StoppedByUser) {
+                val now = System.currentTimeMillis()
+                // Rate-limit watchdog tamper alerts to avoid 15-minute spam when Android blocks background FGS starts
+                if (now - app.config.lastWatchdogAlertAt >= ALERT_COOLDOWN_MS) {
+                    val msg = if (restarted) {
+                        "Temperance Android monitor service was stopped or killed by the system and auto-restarted by the watchdog."
+                    } else {
+                        "Temperance Android monitor service was killed and Android blocked background restart — open Temperance or re-enable Accessibility to resume logging."
+                    }
+                    try {
+                        if (webSync.reportLoggingState("tamper_alert", msg)) {
+                            app.config.lastWatchdogAlertAt = now
+                        }
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -59,7 +71,7 @@ class ServiceWatchdogWorker(
         if (
             webSync.isLinked() &&
             TemperanceAccessibilityService.current == null &&
-            TemperanceMonitorService.currentLogger?.isStoppedByUser != true
+            !app.config.v2StoppedByUser
         ) {
             Log.w(TAG, "Watchdog: Accessibility Service is disconnected while device is linked")
         }
@@ -71,6 +83,7 @@ class ServiceWatchdogWorker(
         private const val TAG = "TemperanceWatchdog"
         private const val PERIODIC_WORK_NAME = "temperance_service_watchdog_periodic"
         private const val IMMEDIATE_WORK_NAME = "temperance_service_watchdog_now"
+        private const val ALERT_COOLDOWN_MS = 2 * 60 * 60 * 1000L // 2 hours
 
         /** Schedule a 15-minute repeating watchdog (WorkManager minimum interval). */
         fun schedulePeriodic(context: Context) {

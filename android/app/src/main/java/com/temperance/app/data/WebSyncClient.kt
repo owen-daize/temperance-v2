@@ -4,6 +4,7 @@ import android.util.Log
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import com.temperance.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -177,6 +178,7 @@ class WebSyncClient(private val config: ConfigRepository) {
                 "email" to email,
                 "password" to password,
                 "deviceName" to deviceName,
+                "platform" to "android",
             )
             val mapType = Types.newParameterizedType(
                 Map::class.java, String::class.java, Any::class.java)
@@ -202,6 +204,7 @@ class WebSyncClient(private val config: ConfigRepository) {
                     ?: return@use Pair(false, "No API key in response")
                 // Store credentials
                 config.webSyncToken = apiKey
+                config.v2StoppedByUser = false
                 (map["userEmail"] as? String)?.let { config.userEmail = it }
                 (map["partnerEmail"] as? String)?.let { config.partnerEmail = it }
                 Pair(true, "Connected as ${map["userEmail"] ?: email}")
@@ -323,25 +326,30 @@ class WebSyncClient(private val config: ConfigRepository) {
     fun unlinkAccount() {
         config.webSyncToken = null
         config.partnerEmail = null
+        config.v2StoppedByUser = false
     }
 
     // ── Temperance v2 Daily Logging & Audit Endpoints ────────────────────────
 
-    @Volatile
-    var cachedExemptPackages: Set<String> = emptySet()
-        private set
+    var cachedExemptPackages: Set<String>
+        get() = config.v2ExemptPackages
+        private set(value) { config.v2ExemptPackages = value }
 
-    @Volatile
-    var piiScrubbingEnabled: Boolean = true
-        private set
+    var piiScrubbingEnabled: Boolean
+        get() = config.v2PiiScrubbingEnabled
+        private set(value) { config.v2PiiScrubbingEnabled = value }
 
-    @Volatile
-    var personalRedactionTerms: List<String> = emptyList()
-        private set
+    var personalRedactionTerms: List<String>
+        get() = config.v2PersonalRedactionTerms
+        private set(value) { config.v2PersonalRedactionTerms = value }
+
+    var isStoppedByUser: Boolean
+        get() = config.v2StoppedByUser
+        set(value) { config.v2StoppedByUser = value }
 
     suspend fun ingestV2Events(
         events: List<Map<String, Any?>>,
-        clientVersion: String = "2.0.0",
+        clientVersion: String = BuildConfig.VERSION_NAME,
     ): Boolean = withContext(Dispatchers.IO) {
         if (config.webSyncToken.isNullOrBlank()) return@withContext false
         try {

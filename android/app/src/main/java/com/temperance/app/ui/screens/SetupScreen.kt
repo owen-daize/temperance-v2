@@ -761,13 +761,27 @@ fun SetupScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        webSync.unlinkAccount()
-                        scope.launch { TemperanceMonitorService.currentLogger?.clearQueue() }
                         showSignOutDialog = false
-                        linked = false
-                        authMessage = "Signed out. Sign in or create an account below."
-                        authError = false
-                        refresh++
+                        authBusy = true
+                        scope.launch {
+                            // Flush buffered events and alert accountability partner BEFORE unlinking
+                            try {
+                                TemperanceMonitorService.currentLogger?.flushToServer()
+                            } catch (_: Exception) {}
+                            try {
+                                webSync.reportLoggingState(
+                                    "stop_by_user",
+                                    "User signed out / switched account on Android",
+                                )
+                            } catch (_: Exception) {}
+                            webSync.unlinkAccount()
+                            TemperanceMonitorService.currentLogger?.clearQueue()
+                            authBusy = false
+                            linked = false
+                            authMessage = "Signed out (partner notified). Sign in or create an account below."
+                            authError = false
+                            refresh++
+                        }
                     },
                 ) {
                     Text("Sign Out", color = Red, fontWeight = FontWeight.Bold)

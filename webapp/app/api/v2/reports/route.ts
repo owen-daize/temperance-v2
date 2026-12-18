@@ -4,7 +4,7 @@ export const maxDuration = 300;
 import { getCurrentUser, getMonitoredUsers } from "@/lib/auth";
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
-import { generateDailyReportForUser, getAiUserSettings } from "@/lib/ai-review";
+import { generateDailyReportForUser, getAiUserSettings, getLocalDateString } from "@/lib/ai-review";
 import { dispatchDailyReportNotifications } from "@/lib/notify";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -193,20 +193,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const out = await generateDailyReportForUser(user.id, reportDate);
-    let notif = { emailsSent: 0, pushesSent: 0 };
-    if (shouldNotify) {
-      notif = await dispatchDailyReportNotifications(user.id, out.reportDate, out.report);
-      const now = new Date().toISOString();
-      await execute(
-        "UPDATE daily_reports SET emailed_at = ?, pushed_at = ? WHERE id = ?",
-        [
-          notif.emailsSent > 0 ? now : null,
-          notif.pushesSent > 0 ? now : null,
-          out.reportId,
-        ]
+    // Use the user's own local date and reject future dates (prevents sweeping events into a future hidden report)
+    const localToday = getLocalDateString(userSettings.timezone);
+    const requestedDate =
+      typeof body?.report_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.report_date)
+        ? body.report_date
+        : localToday;
+    if (requestedDate > localToday) {
+      return NextResponse.json(
+        { error: "Cannot generate a daily report for a future date." },
+        { status: 400 }
       );
     }
+
+    // Regular users cannot suppress partner notifications (`notify: false` is cron-only)
+    const out = await generateDailyReportForUser(user.id, requestedDate);
+    const notif = await dispatchDailyReportNotifications(user.id, out.reportDate, out.report);
+    // Note: intentionally do NOT set `emailed_at`/`pushed_at` on manual on-demand runs so the
+    // scheduled nightly cron still reviews any later evening activity on the same date.
 
     return NextResponse.json({
       ok: true,

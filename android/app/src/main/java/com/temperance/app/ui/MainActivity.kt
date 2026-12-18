@@ -76,6 +76,19 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
+        // Foreground activity launch is always allowed to start the monitor FGS (recovers from
+        // any prior Android 12–15 background start restriction).
+        if (!TemperanceMonitorService.isRunning) {
+            try {
+                val svc = Intent(this, TemperanceMonitorService::class.java)
+                if (AndroidBuild.VERSION.SDK_INT >= AndroidBuild.VERSION_CODES.O) {
+                    startForegroundService(svc)
+                } else {
+                    startService(svc)
+                }
+            } catch (_: Exception) {}
+        }
+
         // Request POST_NOTIFICATIONS on Android 13+ so the foreground monitor notification is visible
         if (AndroidBuild.VERSION.SDK_INT >= AndroidBuild.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -150,7 +163,7 @@ private fun TemperanceV2App(
     val currentDest = backStack?.destination
 
     var isStopped by remember {
-        mutableStateOf(TemperanceMonitorService.currentLogger?.isStoppedByUser == true)
+        mutableStateOf(app.config.v2StoppedByUser)
     }
 
     var setupComplete by rememberSaveable { mutableStateOf(app.config.tutorialCompleted) }

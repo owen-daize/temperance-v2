@@ -561,6 +561,119 @@ interface DigestChunkMeta {
  * Renders a single digest (either the whole day or one chronological part of a large day)
  * WITHOUT ever truncating any events.
  */
+export function getLocalDateString(tz: string, date: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
+    return `${get("year")}-${get("month")}-${get("day")}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+function getTimeZoneOffsetMs(tz: string, instant: Date): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(instant);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value || 0);
+    const localAsUtc = Date.UTC(
+      get("year"),
+      get("month") - 1,
+      get("day"),
+      get("hour") % 24,
+      get("minute"),
+      get("second")
+    );
+    return localAsUtc - instant.getTime();
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Returns the exact UTC [windowStart, windowEnd] ISO timestamps covering local
+ * calendar day `dateStr` ("YYYY-MM-DD") in `timezone` (handling DST cleanly).
+ */
+export function computeLocalDayWindowUtc(
+  dateStr: string,
+  timezone: string
+): { windowStart: string; windowEnd: string } {
+  const m = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) {
+    return {
+      windowStart: `${dateStr}T00:00:00.000Z`,
+      windowEnd: `${dateStr}T23:59:59.999Z`,
+    };
+  }
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+
+  const approxStart = new Date(Date.UTC(y, mo, d, 0, 0, 0, 0));
+  const offStart1 = getTimeZoneOffsetMs(timezone, approxStart);
+  const startInst = new Date(approxStart.getTime() - offStart1);
+  const offStart2 = getTimeZoneOffsetMs(timezone, startInst);
+  const exactStart = new Date(approxStart.getTime() - offStart2);
+
+  // Compute next local midnight cleanly at .000ms (avoiding Intl sub-second truncation),
+  // then subtract 1ms for the exact inclusive end of the local calendar day.
+  const approxNextStart = new Date(Date.UTC(y, mo, d + 1, 0, 0, 0, 0));
+  const offNext1 = getTimeZoneOffsetMs(timezone, approxNextStart);
+  const nextInst = new Date(approxNextStart.getTime() - offNext1);
+  const offNext2 = getTimeZoneOffsetMs(timezone, nextInst);
+  const exactEnd = new Date(approxNextStart.getTime() - offNext2 - 1);
+
+  return {
+    windowStart: exactStart.toISOString(),
+    windowEnd: exactEnd.toISOString(),
+  };
+}
+
+export function validateSafeExternalBaseUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") {
+      return "Custom Base URL must start with https:// or http://";
+    }
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      !host ||
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host === "0.0.0.0" ||
+      host === "::" ||
+      host === "::1" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(host) ||
+      /^(fc|fd|fe8|fe9|fea|feb)/i.test(host)
+    ) {
+      return "Custom Base URL cannot point to localhost or private/internal network addresses.";
+    }
+    return null;
+  } catch {
+    return "Invalid Custom Base URL format.";
+  }
+}
+
 function hoursSinceLastSeen(reportDate: string, lastSeen: string | null): number | null {
   if (!lastSeen) return null;
   const lastMs = Date.parse(lastSeen);
@@ -1637,13 +1750,14 @@ async function callOpenAICompatible(
   userContent: string,
   enableWebSearch: boolean
 ): Promise<AiCallResult> {
-  if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+  const urlErr = validateSafeExternalBaseUrl(baseUrl);
+  if (urlErr) {
     return {
       text: "",
       model,
       provider,
       tier_used: "byok",
-      error: "A valid Base URL (http:// or https://) is required for this provider.",
+      error: urlErr,
     };
   }
   if (!model) {
@@ -2361,15 +2475,14 @@ export async function generateDailyReportForUser(
   modelUsed: string;
   aiTier: AiTier;
 }> {
-  const dateStr = reportDate || new Date().toISOString().slice(0, 10);
-  const windowStart = `${dateStr}T00:00:00.000Z`;
-  const windowEnd = `${dateStr}T23:59:59.999Z`;
+  const settings = await getAiUserSettings(userId);
+  const dateStr = reportDate || getLocalDateString(settings.timezone);
+  const { windowStart, windowEnd } = computeLocalDayWindowUtc(dateStr, settings.timezone);
   // Also sweep any previously unreviewed events from the past 14 days that synced late
   // after a device was offline (Wi-Fi/network off).
   const catchupCutoff = new Date(Date.parse(windowStart) - 14 * 24 * 60 * 60 * 1000).toISOString();
 
-  const [settings, rules, deviceRows, eventRows, exemptRows] = await Promise.all([
-    getAiUserSettings(userId),
+  const [rules, deviceRows, eventRows, exemptRows] = await Promise.all([
     getActiveContextRules(userId),
     queryAll(
       `SELECT id, name, platform, logging_status, logging_stopped_at, last_seen
@@ -2377,9 +2490,9 @@ export async function generateDailyReportForUser(
       [userId]
     ),
     queryAll(
-      `SELECT e.*, d.name as device_name, d.platform as device_platform
+      `SELECT e.*, COALESCE(d.name, 'Removed Device') as device_name, COALESCE(d.platform, 'unknown') as device_platform
        FROM activity_events e
-       JOIN devices d ON d.id = e.device_id
+       LEFT JOIN devices d ON d.id = e.device_id
        WHERE e.user_id = ?
          AND (
            (e.timestamp >= ? AND e.timestamp <= ?)

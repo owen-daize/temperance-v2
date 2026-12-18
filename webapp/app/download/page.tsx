@@ -26,7 +26,7 @@ export default async function DownloadPage() {
           </p>
           <div style={{ marginTop: 20, display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
             <a href={APK_URL} style={goldBtn}>
-              &#11015; Download Android APK (v2.0.0)
+              &#11015; Download Android APK (v2.1.0)
             </a>
             <a href={ZIP_URL} style={outlineBtn}>
               &#11015; Desktop Package (.zip)
@@ -41,7 +41,7 @@ export default async function DownloadPage() {
         <section style={cardStyle}>
           <div style={cardHeader}>
             <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Linux (Ubuntu, Mint, Debian, Pop!_OS)</h2>
-            <span style={badgeOk}>v2.0.0 Ready</span>
+            <span style={badgeOk}>v2.1.0 Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
             Installs the hardened <code>systemd</code> daily logger daemon (with on-device in-app OCR
@@ -54,7 +54,7 @@ cd temperance-v2
 sudo bash desktop/install_linux.sh`}
           </pre>
           <p style={{ fontSize: "0.9em", color: "var(--text-muted)", marginBottom: 0 }}>
-            Then open <strong>Temperance v2</strong> from your application menu, click{" "}
+            Then open <strong>Temperance</strong> from your application menu, click{" "}
             <strong>Sign In &amp; Link Device</strong>, and load the browser extension below.
           </p>
         </section>
@@ -63,7 +63,7 @@ sudo bash desktop/install_linux.sh`}
         <section style={cardStyle}>
           <div style={cardHeader}>
             <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Windows (10 &amp; 11)</h2>
-            <span style={badgeOk}>v2.0.0 Ready</span>
+            <span style={badgeOk}>v2.1.0 Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
             Uses the exact same unified Python logger &amp; UI as Linux, installed into{" "}
@@ -83,8 +83,8 @@ sudo bash desktop/install_linux.sh`}
               <strong>Run as Administrator</strong>.
             </li>
             <li>
-              Open the <strong>Temperance v2</strong> shortcut on your Desktop to sign in, link your
-              device, and run the First-Time Readiness Audit.
+              Open the <strong>Temperance</strong> shortcut on your Desktop or Start Menu to sign
+              in, link your device, and run the First-Time Readiness Audit.
             </li>
           </ol>
         </section>
@@ -102,14 +102,21 @@ sudo bash desktop/install_linux.sh`}
           <ul style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 0 }}>
             <li>
               <strong>1-Click Install (Recommended):</strong> Open the{" "}
-              <strong>Temperance v2</strong> desktop app and click <strong>+ Chrome</strong>,{" "}
-              <strong>+ Brave</strong>, or <strong>+ Firefox</strong> — it packs a signed local
-              CRX3/XPI and installs the browser policy automatically with zero manual steps.
+              <strong>Temperance</strong> desktop app and click <strong>+ Chrome</strong>,{" "}
+              <strong>+ Brave</strong>, <strong>+ Edge</strong>, or <strong>+ Firefox</strong> —
+              it packs a signed local CRX3/XPI and installs the browser policy automatically.
             </li>
             <li>
               <strong>Manual Fallback (Chromium):</strong> Open <code>chrome://extensions</code>{" "}
               &rarr; enable <em>Developer mode</em> &rarr; <strong>Load unpacked</strong> &rarr;
-              select <code>extension-chromium/</code>.
+              select <code>extension-chromium/</code> (also enable <em>Allow in Incognito</em> on
+              personal Windows PCs where Chrome ignores local enterprise policies).
+            </li>
+            <li>
+              <strong>Manual Fallback (Firefox):</strong> Standard Firefox Release requires
+              Mozilla-signed add-ons; use <strong>Firefox ESR</strong> for permanent local policy
+              installs, or load <code>extension-firefox/manifest.json</code> via{" "}
+              <code>about:debugging</code>.
             </li>
           </ul>
         </section>
@@ -118,7 +125,7 @@ sudo bash desktop/install_linux.sh`}
         <section style={cardStyle}>
           <div style={cardHeader}>
             <h2 style={{ margin: 0, fontWeight: 600, fontSize: "1.25em" }}>Android (8.0+ / On-Device OCR on 11+)</h2>
-            <span style={badgeOk}>v2.0.0 APK Ready</span>
+            <span style={badgeOk}>v2.1.0 APK Ready</span>
           </div>
           <p style={{ color: "var(--text-muted)", lineHeight: 1.55 }}>
             Uses Android&apos;s Accessibility Service + offline on-device ML Kit OCR (sees inside
@@ -128,7 +135,7 @@ sudo bash desktop/install_linux.sh`}
           </p>
           <div style={{ margin: "16px 0" }}>
             <a href={APK_URL} style={goldBtn}>
-              &#11015; Download Temperance Android APK (v2.0.0)
+              &#11015; Download Temperance Android APK (v2.1.0)
             </a>
           </div>
           <ol style={{ color: "var(--text-muted)", lineHeight: 1.75, paddingLeft: 20, marginBottom: 12 }}>
@@ -149,8 +156,8 @@ sudo bash desktop/install_linux.sh`}
             </li>
           </ol>
           <p style={{ fontSize: "0.86em", color: "var(--text-muted)", marginBottom: 0 }}>
-            Prefer building from source? Run <code>cd android &amp;&amp; ./gradlew :app:assembleDebug</code>{" "}
-            from the{" "}
+            Prefer building from source? Run <code>cd android &amp;&amp; ./gradlew :app:assembleRelease</code>{" "}
+            (or <code>:app:assembleDebug</code> for local testing) from the{" "}
             <a href={REPO_URL} target="_blank" rel="noreferrer" style={{ color: "var(--gold)" }}>
               open-source GitHub repo
             </a>

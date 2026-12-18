@@ -59,9 +59,13 @@ export async function POST(req: NextRequest) {
     const name = deviceName || `${platform || "Desktop"} (${now.substring(0, 10)})`;
 
     const deviceType = (appType || app) === "dominion" ? "dominion" : "temperance";
+    const normalizedPlatform =
+      typeof platform === "string" && ["linux", "windows", "android", "macos"].includes(platform.toLowerCase())
+        ? platform.toLowerCase()
+        : null;
     const insert = await execute(
-      "INSERT INTO devices (user_id, name, api_key, created_at, app_type) VALUES (?, ?, ?, ?, ?)",
-      [Number(user.id), name, apiKey, now, deviceType]
+      "INSERT INTO devices (user_id, name, api_key, platform, created_at, app_type) VALUES (?, ?, ?, ?, ?, ?)",
+      [Number(user.id), name, apiKey, normalizedPlatform, now, deviceType]
     );
     const deviceId = Number(insert.lastInsertRowid);
 

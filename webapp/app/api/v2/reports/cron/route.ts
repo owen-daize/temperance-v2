@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 import { queryAll, queryOne, execute } from "@/lib/db";
-import { generateDailyReportForUser, getAiUserSettings } from "@/lib/ai-review";
-import { dispatchDailyReportNotifications } from "@/lib/notify";
+import { generateDailyReportForUser, getAiUserSettings, getLocalDateString } from "@/lib/ai-review";
+import { dispatchDailyReportNotifications, dispatchImmediatePartnerAlert } from "@/lib/notify";
 import { purgeSentEmails } from "@/lib/email";
 
 function getUserLocalHourAndDate(tz: string, now: Date): { hour: number; dateStr: string } {
@@ -50,10 +50,6 @@ export async function GET(req: Request) {
   const explicitDate = url.searchParams.get("date");
   const hourlyMode = url.searchParams.get("hourly") === "1";
   const nowUtc = new Date();
-  const fallbackDate =
-    nowUtc.getUTCHours() < 12
-      ? new Date(nowUtc.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-      : nowUtc.toISOString().slice(0, 10);
 
   const users = await queryAll(
     `SELECT DISTINCT u.id FROM users u
@@ -62,6 +58,8 @@ export async function GET(req: Request) {
   );
 
   const results: any[] = [];
+  let totalEmailsSent = 0;
+
   for (const row of users) {
     const uid = Number(row.id);
     try {
@@ -72,22 +70,37 @@ export async function GET(req: Request) {
         continue;
       }
 
+      // Compute the user's own local report date (if it's early morning <06:00 local,
+      // report on yesterday's full local day; otherwise report on today's local day).
+      const userFallbackDate =
+        local.hour < 6
+          ? getLocalDateString(settings.timezone, new Date(nowUtc.getTime() - 24 * 60 * 60 * 1000))
+          : local.dateStr;
+
       const targetDate =
         explicitDate && /^\d{4}-\d{2}-\d{2}$/.test(explicitDate)
           ? explicitDate
           : hourlyMode
           ? local.dateStr
-          : fallbackDate;
+          : userFallbackDate;
 
-      // Skip if this user's report for targetDate was already generated and delivered
+      // Skip only if a scheduled report was already delivered for this local date
+      // AND there are no newer unreviewed events since that delivery.
       if (!explicitDate) {
         const already = await queryOne(
-          "SELECT id FROM daily_reports WHERE user_id = ? AND report_date = ? AND (emailed_at IS NOT NULL OR pushed_at IS NOT NULL)",
+          "SELECT id, emailed_at, pushed_at FROM daily_reports WHERE user_id = ? AND report_date = ? AND (emailed_at IS NOT NULL OR pushed_at IS NOT NULL)",
           [uid, targetDate]
         );
         if (already) {
-          results.push({ userId: uid, skipped: true, reason: "already_delivered", date: targetDate });
-          continue;
+          const deliveredAt = String(already.emailed_at || already.pushed_at || "");
+          const newerUnreviewed = await queryOne(
+            "SELECT COUNT(*) as c FROM activity_events WHERE user_id = ? AND reviewed_report_id IS NULL AND created_at > ?",
+            [uid, deliveredAt]
+          );
+          if (Number(newerUnreviewed?.c || 0) === 0) {
+            results.push({ userId: uid, skipped: true, reason: "already_delivered", date: targetDate });
+            continue;
+          }
         }
       }
 
@@ -95,8 +108,10 @@ export async function GET(req: Request) {
       const notif = await dispatchDailyReportNotifications(
         uid,
         out.reportDate,
-        out.report
+        out.report,
+        { deferSentPurge: true }
       );
+      totalEmailsSent += notif.emailsSent;
       const ts = new Date().toISOString();
       await execute(
         "UPDATE daily_reports SET emailed_at = ?, pushed_at = ? WHERE id = ?",
@@ -116,8 +131,18 @@ export async function GET(req: Request) {
         ...notif,
       });
     } catch (err: any) {
+      const msg = err?.message || "Failed";
       console.error(`Cron daily review failed for user ${uid}:`, err);
-      results.push({ userId: uid, ok: false, error: err?.message || "Failed" });
+      // Never fail silently — alert the accountability partner so broken BYOK keys/endpoints cannot hide activity
+      await dispatchImmediatePartnerAlert(uid, {
+        subject: "Temperance Daily Review Failed",
+        headline: "Daily Accountability Review Could Not Complete",
+        detail: `The scheduled daily AI review encountered an error and could not be generated (${msg.slice(0, 180)}). Activity logs remain preserved for up to 14 days once the AI configuration is fixed.`,
+        severity: "high",
+        mandatory: true,
+        notifyUserToo: true,
+      }).catch(() => {});
+      results.push({ userId: uid, ok: false, error: msg });
     }
   }
 
@@ -135,11 +160,11 @@ export async function GET(req: Request) {
     [unreviewedCutoff]
   ).catch(() => {});
 
-  // Final safety-net sweep only if no per-user notification purge already ran
-  const anyEmailSent = results.some((r) => Number(r?.emailsSent || 0) > 0);
-  if (!anyEmailSent) {
-    await purgeSentEmails({ delayMs: 0, retryIfEmpty: false }).catch(() => {});
-  }
+  // Single batched Gmail sent-mail purge at the end of the cron run (avoids per-user IMAP sleep)
+  await purgeSentEmails({
+    delayMs: totalEmailsSent > 0 ? 2000 : 0,
+    retryIfEmpty: totalEmailsSent > 0,
+  }).catch(() => {});
 
   return NextResponse.json({
     ok: true,

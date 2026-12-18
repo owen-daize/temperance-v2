@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, verifyPassword } from "@/lib/auth";
-import { queryOne, queryAll, execute } from "@/lib/db";
+import { queryOne, execute } from "@/lib/db";
+import { getLinkedPartners } from "@/lib/notify";
 
 /**
  * Change the authenticated user's email address.
@@ -64,10 +65,10 @@ export async function PUT(req: NextRequest) {
     // Trigger sync on all user's devices so the desktop app picks up the change
     await execute("UPDATE devices SET sync_requested = 1 WHERE user_id = ?", [user.id]);
 
-    // If user has a partner, also trigger sync on partner's devices
-    // (so the partner's desktop app updates the partner_email reference)
-    if (user.partner_id) {
-      await execute("UPDATE devices SET sync_requested = 1 WHERE user_id = ?", [user.partner_id]);
+    // If user has linked partner(s), trigger sync on their devices too
+    const partners = await getLinkedPartners(user.id);
+    for (const p of partners) {
+      await execute("UPDATE devices SET sync_requested = 1 WHERE user_id = ?", [p.id]);
     }
 
     return NextResponse.json({ ok: true, email: normalizedEmail });

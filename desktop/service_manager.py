@@ -263,29 +263,52 @@ def _xml_escape(text: str) -> str:
     )
 
 
-def _set_windows_hkcu_run(command_line: str) -> bool:
-    """Register HKCU\\...\\Run logon backup (works without admin rights)."""
+def _set_windows_run_key(command_line: str, all_users: bool = False) -> bool:
+    """Register Run logon backup (HKLM when admin so standard users after UAC get it, plus HKCU)."""
     if not IS_WINDOWS:
         return False
+    ok = False
     try:
         import winreg  # type: ignore
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, WIN_RUN_REG_PATH) as k:
             winreg.SetValueEx(k, WIN_TASK_NAME, 0, winreg.REG_SZ, command_line)
-        return True
+        ok = True
     except Exception:
-        return False
+        pass
+    if all_users:
+        try:
+            import winreg  # type: ignore
+            with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, WIN_RUN_REG_PATH) as k:
+                winreg.SetValueEx(k, WIN_TASK_NAME, 0, winreg.REG_SZ, command_line)
+            ok = True
+        except Exception:
+            pass
+    return ok
 
 
 def _has_windows_hkcu_run() -> bool:
     if not IS_WINDOWS:
         return False
-    try:
-        import winreg  # type: ignore
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, WIN_RUN_REG_PATH) as k:
-            val, _ = winreg.QueryValueEx(k, WIN_TASK_NAME)
-            return bool(val)
-    except Exception:
-        return False
+    import winreg  # type: ignore
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, WIN_RUN_REG_PATH) as k:
+                val, _ = winreg.QueryValueEx(k, WIN_TASK_NAME)
+                if val:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _windows_cwd_safe_watchdog_cmd(pyw: str, workdir: str, data_dir: str) -> str:
+    """Build a CWD-independent pythonw command so HKCU/HKLM Run and schtasks /TR work from System32."""
+    wd_esc = workdir.replace("\\", "\\\\").replace("'", "\\'")
+    dd_esc = data_dir.replace("\\", "\\\\").replace("'", "\\'")
+    return (
+        f'"{pyw}" -c "import sys; sys.path.insert(0, \'{wd_esc}\'); '
+        f"from desktop.service_manager import run_watchdog_loop; run_watchdog_loop('{dd_esc}')\""
+    )
 
 
 def _install_windows_task() -> dict[str, Any]:
@@ -295,9 +318,10 @@ def _install_windows_task() -> dict[str, Any]:
     is_admin = _is_windows_admin()
 
     # Pass explicit --data-dir so the watchdog always targets the exact right DB even
-    # when launched by Task Scheduler or HKCU\Run without inherited env vars.
+    # when launched by Task Scheduler or Run keys without inherited env vars.
     args = f'-m desktop.service_manager --watchdog --data-dir "{data_dir}"'
-    run_cmd = f'"{pyw}" {args}'
+    # CWD-independent command for HKCU/HKLM Run and fallback schtasks /TR (which default to System32)
+    run_cmd = _windows_cwd_safe_watchdog_cmd(pyw, workdir, data_dir)
 
     principals_xml = (
         "  <Principals>\n"
@@ -352,22 +376,39 @@ def _install_windows_task() -> dict[str, Any]:
         )
         task_ok = r2.returncode == 0
 
-    # Belt-and-suspenders HKCU\...\Run entry (always succeeds without UAC)
-    run_reg_ok = _set_windows_hkcu_run(run_cmd)
+    # Belt-and-suspenders Run key (HKLM + HKCU when admin, HKCU otherwise)
+    run_reg_ok = _set_windows_run_key(run_cmd, all_users=is_admin)
 
-    # Start the windowless watchdog right now if daemon is not already responding
+    # Start the supervised Task Scheduler task FIRST so RestartOnFailure is live immediately;
+    # fall back to direct Popen only if schtasks /Run fails to start the daemon.
     if not is_daemon_responding():
-        env = os.environ.copy()
-        env["TEMPERANCE_V2_DATA_DIR"] = data_dir
-        subprocess.Popen(
-            [pyw, "-m", "desktop.service_manager", "--watchdog", "--data-dir", data_dir],
-            cwd=workdir,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=_NOWIN | subprocess.DETACHED_PROCESS,
-        )
+        started_via_task = False
+        if task_ok:
+            try:
+                tr = subprocess.run(
+                    ["schtasks", "/Run", "/TN", WIN_TASK_NAME],
+                    capture_output=True, text=True, timeout=10, creationflags=_NOWIN,
+                )
+                if tr.returncode == 0:
+                    for _ in range(10):
+                        time.sleep(0.35)
+                        if is_daemon_responding(timeout=0.5):
+                            started_via_task = True
+                            break
+            except Exception:
+                pass
+        if not started_via_task and not is_daemon_responding():
+            env = os.environ.copy()
+            env["TEMPERANCE_V2_DATA_DIR"] = data_dir
+            subprocess.Popen(
+                [pyw, "-m", "desktop.service_manager", "--watchdog", "--data-dir", data_dir],
+                cwd=workdir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=_NOWIN | subprocess.DETACHED_PROCESS,
+            )
 
     return {
         "ok": True,
@@ -451,19 +492,33 @@ def ensure_app_menu_shortcut() -> None:
 
     if IS_WINDOWS:
         try:
+            # Skip per-user shortcut if all-users Start Menu entry already exists
+            prog_data = os.environ.get("ProgramData", r"C:\ProgramData")
+            common_lnk = Path(prog_data) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Temperance.lnk"
+            if common_lnk.exists():
+                return
             appdata = os.environ.get("APPDATA", "")
             if not appdata:
                 return
             lnk = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Temperance.lnk"
-            if lnk.exists():
-                return
-            pyw = _python_exe(windowless=True)
+            bat_launcher = workdir / "TemperanceV2.bat"
             ico = assets_dir / "temperance.ico"
+            if bat_launcher.exists():
+                target = str(bat_launcher)
+                shortcut_args = ""
+            else:
+                target = _python_exe(windowless=True)
+                wd_esc = str(workdir).replace("\\", "\\\\").replace("'", "\\'")
+                dd_esc = data_dir.replace("\\", "\\\\").replace("'", "\\'")
+                shortcut_args = (
+                    f'-c "import os, sys; os.environ[\'TEMPERANCE_V2_DATA_DIR\']=\'{dd_esc}\'; '
+                    f"sys.path.insert(0, '{wd_esc}'); from desktop.app_ui import main; main()\""
+                )
             ps_cmd = (
                 "$ws = New-Object -ComObject WScript.Shell; "
                 f"$s = $ws.CreateShortcut('{str(lnk).replace(chr(39), chr(39)*2)}'); "
-                f"$s.TargetPath = '{pyw.replace(chr(39), chr(39)*2)}'; "
-                "$s.Arguments = '-m desktop.app_ui'; "
+                f"$s.TargetPath = '{target.replace(chr(39), chr(39)*2)}'; "
+                f"$s.Arguments = '{shortcut_args.replace(chr(39), chr(39)*2)}'; "
                 f"$s.WorkingDirectory = '{str(workdir).replace(chr(39), chr(39)*2)}'; "
                 + (f"$s.IconLocation = '{str(ico).replace(chr(39), chr(39)*2)}'; " if ico.exists() else "")
                 + "$s.Save()"
@@ -533,9 +588,20 @@ def ensure_daemon_service_running() -> dict[str, Any]:
     if IS_WINDOWS:
         return _install_windows_task()
 
-    # Linux: if system-wide service is installed and already active, don't duplicate
-    if _has_system_service() and _system_service_active():
-        return {"ok": True, "mode": "systemd-system", "autostart": True}
+    # Linux: if system-wide service is installed, NEVER create a competing user-level
+    # systemd service (doing so causes dual daemons racing for port 8080 on reboot).
+    if _has_system_service():
+        if _system_service_active() or is_daemon_responding(timeout=1.0):
+            return {"ok": True, "mode": "systemd-system", "autostart": True}
+        return {
+            "ok": False,
+            "mode": "systemd-system",
+            "autostart": True,
+            "error": (
+                "System service temperance-v2.service is installed but currently stopped. "
+                "Start it with: sudo systemctl start temperance-v2.service"
+            ),
+        }
 
     if _user_systemd_available():
         res = _install_linux_user_service()
