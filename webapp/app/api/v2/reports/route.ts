@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 import { getCurrentUser, getMonitoredUsers } from "@/lib/auth";
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";

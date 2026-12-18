@@ -515,10 +515,10 @@ export async function getActiveContextRules(userId: number): Promise<ContextRule
 
 // ── Digest Compiler & Chronological Chunker (Pure, Testable) ─────────────────
 
-export const MAX_DIGEST_CHARS = 55_000;
+export const MAX_DIGEST_CHARS = 150_000;
 const MAX_DIGEST_CHUNKS = 12;
 const MAX_AUTO_SPLIT_DEPTH = 3;
-const CHUNK_CONCURRENCY = 3;
+const CHUNK_CONCURRENCY = 5;
 
 export interface DeviceStatusSnapshot {
   id: number;

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 import { execute, queryOne } from "@/lib/db";
 import { purgeSentEmails } from "@/lib/email";
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { generateDailyReportForUser, getAiUserSettings } from "@/lib/ai-review";
 import { dispatchDailyReportNotifications } from "@/lib/notify";
@@ -135,8 +135,11 @@ export async function GET(req: Request) {
     [unreviewedCutoff]
   ).catch(() => {});
 
-  // Final safety-net sweep: ensure no sent daily report emails remain in Gmail
-  await purgeSentEmails({ delayMs: 0, retryIfEmpty: false }).catch(() => {});
+  // Final safety-net sweep only if no per-user notification purge already ran
+  const anyEmailSent = results.some((r) => Number(r?.emailsSent || 0) > 0);
+  if (!anyEmailSent) {
+    await purgeSentEmails({ delayMs: 0, retryIfEmpty: false }).catch(() => {});
+  }
 
   return NextResponse.json({
     ok: true,
