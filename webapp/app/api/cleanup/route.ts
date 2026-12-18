@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { execute, queryOne } from "@/lib/db";
+import { purgeSentEmails } from "@/lib/email";
 
 /**
  * Data retention cleanup — deletes synced data older than 90 days.
@@ -77,6 +78,13 @@ export async function GET(req: Request) {
     if (rawEventCount > 0) {
       await execute("DELETE FROM activity_events WHERE timestamp < ?", [rawEventCutoff]);
       results["activity_events"] = rawEventCount;
+    }
+
+    // Safety-net sweep: permanently purge any lingering sent emails from Gmail
+    const mailPurge = await purgeSentEmails({ delayMs: 0, retryIfEmpty: false });
+    if (mailPurge.ok) {
+      results["gmail_sent_purged"] = mailPurge.purgedSent + mailPurge.purgedAllMail;
+      results["gmail_trash_expunged"] = mailPurge.purgedTrash;
     }
 
     console.log("Data retention cleanup:", results);

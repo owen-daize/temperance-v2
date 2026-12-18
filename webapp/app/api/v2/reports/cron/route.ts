@@ -4,6 +4,7 @@ export const maxDuration = 60;
 import { queryAll, queryOne, execute } from "@/lib/db";
 import { generateDailyReportForUser, getAiUserSettings } from "@/lib/ai-review";
 import { dispatchDailyReportNotifications } from "@/lib/notify";
+import { purgeSentEmails } from "@/lib/email";
 
 function getUserLocalHourAndDate(tz: string, now: Date): { hour: number; dateStr: string } {
   try {
@@ -133,6 +134,9 @@ export async function GET(req: Request) {
     "DELETE FROM activity_events WHERE reviewed_report_id IS NULL AND timestamp < ?",
     [unreviewedCutoff]
   ).catch(() => {});
+
+  // Final safety-net sweep: ensure no sent daily report emails remain in Gmail
+  await purgeSentEmails({ delayMs: 0, retryIfEmpty: false }).catch(() => {});
 
   return NextResponse.json({
     ok: true,

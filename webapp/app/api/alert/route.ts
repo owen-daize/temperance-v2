@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne, execute } from "@/lib/db";
+import { purgeSentEmails } from "@/lib/email";
 import nodemailer from "nodemailer";
 
 /**
@@ -187,6 +188,12 @@ export async function POST(req: NextRequest) {
     } catch (smtpErr: any) {
       console.error("Alert SMTP failed:", smtpErr);
       return NextResponse.json({ ok: false, emailFailed: true, error: smtpErr.message });
+    }
+
+    // Permanently delete sent alert from Gmail (Sent, All Mail, Trash) before returning
+    const purge = await purgeSentEmails({ delayMs: 2000, retryIfEmpty: true });
+    if (!purge.ok) {
+      console.warn("Alert sent-mail purge warning:", purge.error);
     }
 
     return NextResponse.json({ ok: true, verified });

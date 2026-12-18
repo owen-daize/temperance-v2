@@ -335,6 +335,7 @@ export interface DailyReportPayload {
     total_events: number;
     devices_active: number;
     report_date: string;
+    chunks_reviewed?: number;
   };
 }
 
@@ -512,9 +513,12 @@ export async function getActiveContextRules(userId: number): Promise<ContextRule
   }));
 }
 
-// ── Digest Compiler (Pure, Testable) ─────────────────────────────────────────
+// ── Digest Compiler & Chronological Chunker (Pure, Testable) ─────────────────
 
-const MAX_DIGEST_CHARS = 55_000;
+export const MAX_DIGEST_CHARS = 55_000;
+const MAX_DIGEST_CHUNKS = 12;
+const MAX_AUTO_SPLIT_DEPTH = 3;
+const CHUNK_CONCURRENCY = 3;
 
 export interface DeviceStatusSnapshot {
   id: number;
@@ -525,22 +529,73 @@ export interface DeviceStatusSnapshot {
   last_seen: string | null;
 }
 
+export interface DigestChunk {
+  index: number; // 1-based
+  total: number;
+  timeRange: string;
+  events: ActivityEventInput[];
+  digestText: string;
+}
+
+function formatEventTimeRange(reportDate: string, events: ActivityEventInput[]): string {
+  if (events.length === 0) return "";
+  const fmt = (ts: string) => {
+    const d = ts.slice(0, 10);
+    const t = ts.slice(11, 16);
+    if (!t) return ts;
+    return d && d !== reportDate ? `${d} ${t}` : t;
+  };
+  const first = fmt(events[0].timestamp);
+  const last = fmt(events[events.length - 1].timestamp);
+  return first === last ? first : `${first}–${last}`;
+}
+
+interface DigestChunkMeta {
+  index: number;
+  total: number;
+  totalDayEvents: number;
+  totalEventsByDevice?: Map<number, number>;
+}
+
 /**
- * Compiles raw daily events across all user devices into a compact, readable
- * chronological digest suitable for a single high-reasoning AI review call.
+ * Renders a single digest (either the whole day or one chronological part of a large day)
+ * WITHOUT ever truncating any events.
  */
-export function compileDailyDigest(
+function renderDigestFromSortedEvents(
   reportDate: string,
   devices: DeviceStatusSnapshot[],
-  events: ActivityEventInput[]
-): { digestText: string; stats: { total_events: number; devices_active: number } } {
-  const sorted = [...events].sort((a, b) =>
-    a.timestamp.localeCompare(b.timestamp)
-  );
+  sorted: ActivityEventInput[],
+  chunkMeta?: DigestChunkMeta
+): string {
+  const isMultiPart = Boolean(chunkMeta && chunkMeta.total > 1);
+  const timeRange = formatEventTimeRange(reportDate, sorted);
 
   const lines: string[] = [];
-  lines.push(`# Daily Activity Log — ${reportDate}`);
-  lines.push("");
+  if (isMultiPart && chunkMeta) {
+    lines.push(
+      `# Daily Activity Log — ${reportDate} (Part ${chunkMeta.index} of ${chunkMeta.total}${
+        timeRange ? `: ${timeRange}` : ""
+      })`
+    );
+    lines.push("");
+    lines.push(
+      `> Multi-Part Review: Today's activity log was large and has been split chronologically into ${chunkMeta.total} parts so nothing is truncated. This is Part ${chunkMeta.index} of ${chunkMeta.total} (${sorted.length} of ${chunkMeta.totalDayEvents} total events${
+        timeRange ? `, covering ${timeRange}` : ""
+      }). Review every event in this part thoroughly — all parts will be merged into one complete daily report. Write findings naturally without referring to "Part ${chunkMeta.index}" or assuming the rest of the day was clean.`
+    );
+    lines.push("");
+  } else {
+    lines.push(`# Daily Activity Log — ${reportDate}`);
+    lines.push("");
+  }
+
+  const delayedCount = sorted.filter((e) => e.timestamp.slice(0, 10) < reportDate).length;
+  if (delayedCount > 0) {
+    lines.push(
+      `> Note: ${delayedCount} event(s) in this log occurred on an earlier date while a device was offline (Wi-Fi/network off) and just synced. Review them in chronological context alongside today's activity.`
+    );
+    lines.push("");
+  }
 
   // 1. Device status summary
   lines.push("## Connected Devices & Integrity Status");
@@ -548,13 +603,18 @@ export function compileDailyDigest(
     lines.push("- No devices linked yet.");
   } else {
     for (const d of devices) {
-      const devEvents = sorted.filter((e) => e.device_id === d.id);
+      const partCount = sorted.filter((e) => e.device_id === d.id).length;
+      const totalCount = chunkMeta?.totalEventsByDevice?.get(d.id);
+      const countText =
+        isMultiPart && totalCount !== undefined
+          ? `events_in_part=${partCount}, events_total_day=${totalCount}`
+          : `events_logged=${partCount}`;
       const statusNote =
         d.logging_status === "stopped_by_user"
           ? `STOPPED BY USER at ${d.logging_stopped_at || "unknown"}`
           : d.logging_status;
       lines.push(
-        `- ${d.name} (${d.platform}): status=${statusNote}, events_logged=${devEvents.length}, last_seen=${d.last_seen || "never"}`
+        `- ${d.name} (${d.platform}): status=${statusNote}, ${countText}, last_seen=${d.last_seen || "never"}`
       );
     }
   }
@@ -567,7 +627,8 @@ export function compileDailyDigest(
   if (integrityEvents.length > 0) {
     lines.push("## System & Integrity Events (Always Review Carefully)");
     for (const e of integrityEvents) {
-      const t = e.timestamp.slice(11, 19);
+      const evDate = e.timestamp.slice(0, 10);
+      const t = evDate !== reportDate ? `${evDate} ${e.timestamp.slice(11, 19)}` : e.timestamp.slice(11, 19);
       const detail = [e.app_name, e.title, e.snippet].filter(Boolean).join(" | ");
       lines.push(`- [${t}] (${e.device_name}) [${e.event_type}] ${detail.slice(0, 320)}`);
     }
@@ -579,7 +640,8 @@ export function compileDailyDigest(
   if (searches.length > 0) {
     lines.push("## Search Queries");
     for (const e of searches) {
-      const t = e.timestamp.slice(11, 19);
+      const evDate = e.timestamp.slice(0, 10);
+      const t = evDate !== reportDate ? `${evDate} ${e.timestamp.slice(11, 19)}` : e.timestamp.slice(11, 19);
       const q = e.title || e.snippet || e.url || "(empty)";
       const eng = e.domain || e.app_name || "search";
       lines.push(`- [${t}] (${e.device_name}) [${eng}] "${q.slice(0, 240)}"`);
@@ -668,30 +730,287 @@ export function compileDailyDigest(
     }
   }
 
-  const delayedCount = sorted.filter((e) => e.timestamp.slice(0, 10) < reportDate).length;
-  if (delayedCount > 0) {
-    lines.splice(
-      2,
-      0,
-      `> Note: ${delayedCount} event(s) in this log occurred on an earlier date while a device was offline (Wi-Fi/network off) and just synced. Review them in chronological context alongside today's activity.`,
-      ""
-    );
+  return lines.join("\n");
+}
+
+/**
+ * Estimates each sorted event's rendered character weight (accounting for activity coalescing)
+ * so we can split large days into evenly balanced chronological chunks.
+ */
+function estimateEventWeights(sorted: ActivityEventInput[]): number[] {
+  const weights: number[] = new Array(sorted.length).fill(0);
+  let prevActKey = "";
+  let prevActHadSnippet = false;
+
+  for (let i = 0; i < sorted.length; i++) {
+    const e = sorted[i];
+    if (e.event_type === "integrity_event" || e.event_type === "system_event") {
+      const detailLen = Math.min(
+        320,
+        [e.app_name, e.title, e.snippet].filter(Boolean).join(" | ").length
+      );
+      weights[i] = 45 + (e.device_name?.length || 0) + e.event_type.length + detailLen;
+    } else if (e.event_type === "search") {
+      const qLen = Math.min(240, (e.title || e.snippet || e.url || "(empty)").length);
+      const engLen = (e.domain || e.app_name || "search").length;
+      weights[i] = 38 + (e.device_name?.length || 0) + engLen + qLen;
+    } else {
+      const key = `${e.device_name}|${e.event_type}|${e.app_name || ""}|${e.domain || ""}|${(
+        e.title || ""
+      ).slice(0, 140)}`;
+      if (key === prevActKey) {
+        if (!prevActHadSnippet && e.snippet) {
+          weights[i] = 14 + Math.min(260, e.snippet.length);
+          prevActHadSnippet = true;
+        } else {
+          weights[i] = 2; // tiny delta for " xN"
+        }
+      } else {
+        const srcLen = (e.domain || e.app_name || "unknown").length;
+        const titleLen = Math.min(140, (e.title || "").length);
+        const urlLen =
+          e.url && e.url !== e.domain ? 8 + Math.min(220, e.url.length) : 0;
+        const snipLen = e.snippet ? 14 + Math.min(260, e.snippet.length) : 0;
+        weights[i] = 48 + (e.device_name?.length || 0) + srcLen + titleLen + urlLen + snipLen;
+        prevActKey = key;
+        prevActHadSnippet = Boolean(e.snippet);
+      }
+    }
+  }
+  return weights;
+}
+
+/**
+ * Picks the cleanest split index within [minIdx, maxIdx] (1 <= minIdx <= maxIdx < events.length)
+ * preferring the largest timestamp gap between consecutive events so sessions stay intact.
+ */
+function pickNaturalSplitIndex(
+  events: ActivityEventInput[],
+  minIdx: number,
+  maxIdx: number,
+  preferredIdx: number
+): number {
+  const lo = Math.max(1, Math.min(minIdx, events.length - 1));
+  const hi = Math.max(lo, Math.min(maxIdx, events.length - 1));
+  let bestIdx = Math.max(lo, Math.min(preferredIdx, hi));
+  let bestGap = -1;
+
+  for (let i = lo; i <= hi; i++) {
+    const tPrev = Date.parse(events[i - 1].timestamp);
+    const tCur = Date.parse(events[i].timestamp);
+    const gap = Number.isFinite(tPrev) && Number.isFinite(tCur) ? Math.max(0, tCur - tPrev) : 0;
+    if (gap > bestGap) {
+      bestGap = gap;
+      bestIdx = i;
+    } else if (gap === bestGap && Math.abs(i - preferredIdx) < Math.abs(bestIdx - preferredIdx)) {
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * Splits a single array of chronologically sorted events into two balanced halves
+ * near a natural time gap. Used both for exact-fit chunk refinement and runtime auto-bisection.
+ */
+export function splitEventsInHalf(
+  sortedEvents: ActivityEventInput[]
+): [ActivityEventInput[], ActivityEventInput[]] {
+  if (sortedEvents.length <= 1) {
+    return [sortedEvents, []];
+  }
+  const weights = estimateEventWeights(sortedEvents);
+  const total = weights.reduce((a, b) => a + b, 0);
+  const half = total / 2;
+
+  let acc = 0;
+  let midIdx = Math.floor(sortedEvents.length / 2);
+  let loIdx = Math.max(1, Math.floor(sortedEvents.length * 0.35));
+  let hiIdx = Math.min(sortedEvents.length - 1, Math.ceil(sortedEvents.length * 0.65));
+
+  for (let i = 0; i < sortedEvents.length; i++) {
+    acc += weights[i];
+    if (acc >= total * 0.35 && loIdx === Math.max(1, Math.floor(sortedEvents.length * 0.35))) {
+      loIdx = Math.max(1, i);
+    }
+    if (acc >= half) {
+      midIdx = Math.max(1, Math.min(sortedEvents.length - 1, i));
+      break;
+    }
+  }
+  acc = 0;
+  for (let i = 0; i < sortedEvents.length; i++) {
+    acc += weights[i];
+    if (acc >= total * 0.65) {
+      hiIdx = Math.max(loIdx, Math.min(sortedEvents.length - 1, i));
+      break;
+    }
   }
 
-  let digestText = lines.join("\n");
-  if (digestText.length > MAX_DIGEST_CHARS) {
-    digestText =
-      digestText.slice(0, MAX_DIGEST_CHARS) +
-      "\n\n[Note: Timeline truncated due to unusually high daily volume; system/integrity events and searches above are complete.]";
-  }
+  const splitAt = pickNaturalSplitIndex(sortedEvents, loIdx, hiIdx, midIdx);
+  return [sortedEvents.slice(0, splitAt), sortedEvents.slice(splitAt)];
+}
 
+/**
+ * Compiles raw daily events across all user devices into 1 or more chronological digest
+ * chunks so every single event is reviewed without truncation.
+ */
+export function compileDailyDigestChunks(
+  reportDate: string,
+  devices: DeviceStatusSnapshot[],
+  events: ActivityEventInput[],
+  maxChunkChars: number = MAX_DIGEST_CHARS
+): { chunks: DigestChunk[]; stats: { total_events: number; devices_active: number } } {
+  const sorted = [...events].sort((a, b) =>
+    a.timestamp.localeCompare(b.timestamp)
+  );
   const activeDeviceIds = new Set(sorted.map((e) => e.device_id));
+  const stats = {
+    total_events: sorted.length,
+    devices_active: activeDeviceIds.size,
+  };
+
+  // Fast path: everything fits in one prompt
+  const singleText = renderDigestFromSortedEvents(reportDate, devices, sorted);
+  if (singleText.length <= maxChunkChars || sorted.length <= 1) {
+    return {
+      chunks: [
+        {
+          index: 1,
+          total: 1,
+          timeRange: formatEventTimeRange(reportDate, sorted),
+          events: sorted,
+          digestText: singleText,
+        },
+      ],
+      stats,
+    };
+  }
+
+  // Multi-part path: split chronologically into balanced chunks that each fit within maxChunkChars
+  const totalEventsByDevice = new Map<number, number>();
+  for (const e of sorted) {
+    totalEventsByDevice.set(e.device_id, (totalEventsByDevice.get(e.device_id) || 0) + 1);
+  }
+
+  const headerOverhead =
+    renderDigestFromSortedEvents(reportDate, devices, [], {
+      index: 1,
+      total: 2,
+      totalDayEvents: sorted.length,
+      totalEventsByDevice,
+    }).length + 450;
+  const bodyBudget = Math.max(4_000, maxChunkChars - headerOverhead);
+
+  const weights = estimateEventWeights(sorted);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const targetChunkCount = Math.min(
+    MAX_DIGEST_CHUNKS,
+    Math.max(2, Math.ceil(totalWeight / (bodyBudget * 0.9)))
+  );
+  const targetWeight = Math.ceil(totalWeight / targetChunkCount);
+
+  const buckets: ActivityEventInput[][] = [];
+  let cursor = 0;
+
+  for (let c = 0; c < targetChunkCount; c++) {
+    const remainingChunks = targetChunkCount - c;
+    if (remainingChunks === 1) {
+      buckets.push(sorted.slice(cursor));
+      break;
+    }
+
+    const maxEndExclusive = sorted.length - (remainingChunks - 1);
+    let acc = 0;
+    let minSplit = cursor + 1;
+    let prefSplit = cursor + 1;
+    let maxSplit = maxEndExclusive;
+    let foundMin = false;
+    let foundPref = false;
+
+    for (let i = cursor; i < maxEndExclusive; i++) {
+      acc += weights[i];
+      if (!foundMin && acc >= targetWeight * 0.8) {
+        minSplit = Math.max(cursor + 1, i + 1);
+        foundMin = true;
+      }
+      if (!foundPref && acc >= targetWeight) {
+        prefSplit = Math.max(cursor + 1, i + 1);
+        foundPref = true;
+      }
+      if (acc >= bodyBudget * 0.95) {
+        maxSplit = Math.max(cursor + 1, i);
+        break;
+      }
+    }
+
+    if (!foundMin) minSplit = Math.min(maxSplit, maxEndExclusive);
+    if (!foundPref) prefSplit = Math.min(maxSplit, maxEndExclusive);
+    if (minSplit > maxSplit) minSplit = maxSplit;
+
+    const splitAt = pickNaturalSplitIndex(sorted, minSplit, maxSplit, prefSplit);
+    buckets.push(sorted.slice(cursor, splitAt));
+    cursor = splitAt;
+  }
+
+  // Exactness pass: if any rendered bucket still exceeds maxChunkChars, bisect it
+  let refined = true;
+  while (refined && buckets.length < MAX_DIGEST_CHUNKS) {
+    refined = false;
+    for (let i = 0; i < buckets.length; i++) {
+      if (buckets[i].length <= 1) continue;
+      const rendered = renderDigestFromSortedEvents(reportDate, devices, buckets[i], {
+        index: i + 1,
+        total: buckets.length,
+        totalDayEvents: sorted.length,
+        totalEventsByDevice,
+      });
+      if (rendered.length > maxChunkChars) {
+        const [left, right] = splitEventsInHalf(buckets[i]);
+        if (left.length > 0 && right.length > 0) {
+          buckets.splice(i, 1, left, right);
+          refined = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const nonEmptyBuckets = buckets.filter((b) => b.length > 0);
+  const total = nonEmptyBuckets.length;
+  const chunks: DigestChunk[] = nonEmptyBuckets.map((bucket, idx) => ({
+    index: idx + 1,
+    total,
+    timeRange: formatEventTimeRange(reportDate, bucket),
+    events: bucket,
+    digestText: renderDigestFromSortedEvents(reportDate, devices, bucket, {
+      index: idx + 1,
+      total,
+      totalDayEvents: sorted.length,
+      totalEventsByDevice,
+    }),
+  }));
+
+  return { chunks, stats };
+}
+
+/**
+ * Compiles raw daily events across all user devices into a compact, readable
+ * chronological digest. For multi-part AI reviews without truncation, prefer
+ * `compileDailyDigestChunks` / `reviewDailyActivity`.
+ */
+export function compileDailyDigest(
+  reportDate: string,
+  devices: DeviceStatusSnapshot[],
+  events: ActivityEventInput[]
+): { digestText: string; stats: { total_events: number; devices_active: number } } {
+  const { chunks, stats } = compileDailyDigestChunks(reportDate, devices, events);
   return {
-    digestText,
-    stats: {
-      total_events: sorted.length,
-      devices_active: activeDeviceIds.size,
-    },
+    digestText:
+      chunks.length === 1
+        ? chunks[0].digestText
+        : chunks.map((c) => c.digestText).join("\n\n---\n\n"),
+    stats,
   };
 }
 
@@ -799,6 +1118,15 @@ export function buildDailyReviewSystemPrompt(
     `- A brief 1–5 second snippet or title captured while scrolling past an algorithmic feed without clicking, searching, or lingering is incidental exposure — do NOT flag passive scroll-past.`,
     `- Conversely, clicking into a suggestive/explicit post or profile, searching for it, returning to it repeatedly, or lingering/dwelling on a specific suggestive item for an extended period (e.g., 15–30+ seconds or repeated consecutive snapshots on the same item) indicates intentional engagement and should be evaluated under the active strictness tier.`,
     ``,
+    `PRIVACY & BREVITY FOR CLEAN / NON-PROBLEMATIC ACTIVITY (CRITICAL):`,
+    `- Accountability is NOT a personal diary or play-by-play surveillance of ordinary life. Protect the user's day-to-day privacy whenever activity is benign.`,
+    `- When there are NO problematic searches, flagged content, borderline review items, or circumvention/integrity issues ("overall_status": "clean"):`,
+    `  * Keep "executive_summary" to 1–2 short, very broad sentences confirming a clean day (e.g., "Normal everyday device usage with no concerning searches, content, or integrity issues detected today.").`,
+    `  * Do NOT describe in depth what the user did that day or turn the report into a personal story. Do NOT list specific benign websites, search queries, YouTube videos, articles, apps, games, work projects, errands, medical/hygiene lookups, conversations, or time-of-day routines.`,
+    `  * Leave "clean_highlights" empty ([]) or include at most 1 ultra-broad, non-specific observation (e.g., "All linked devices reported normally with no flagged activity.").`,
+    `- Even when there ARE items the partner needs to know about (flags, review items, or circumvention notices):`,
+    `  * Keep details focused strictly on the concerning, borderline, or integrity-related items and directly relevant surrounding context. Do NOT narrate unrelated benign personal activity from the rest of the day.`,
+    ``,
     `THREE DISTINCT FLAGGING MECHANISMS (Use the right bucket — never lump everything together):`,
     `1. "high_confidence_flags": You have HIGH confidence the user accessed explicit content, erotica, pornography, or clearly violated the active strictness tier / custom watch-out rules. Be objective and concise; never include graphic descriptions.`,
     `2. "review_recommended": Something that is NOT definitively explicit, OR is borderline/gray-area media, an unfamiliar/mixed-content site, or a pattern that might have been problematic for the user. Frame neutrally so the partner can decide whether to discuss it with the user.`,
@@ -813,8 +1141,8 @@ export function buildDailyReviewSystemPrompt(
     `OUTPUT FORMAT — Respond with ONLY valid JSON (no markdown fences, no commentary outside JSON):`,
     `{
   "overall_status": "clean" | "review_recommended" | "integrity_notice" | "high_confidence",
-  "executive_summary": "2-3 sentence calm, objective summary suitable for both partner and user.",
-  "clean_highlights": ["1-3 brief neutral/encouraging observations when day was mostly or fully clean"],
+  "executive_summary": "When clean: 1-2 brief, very broad sentences confirming no concerning activity (do NOT list specific benign sites, searches, apps, or personal routines). When items are flagged: 2-3 calm, objective sentences focused strictly on what the partner needs to know.",
+  "clean_highlights": ["Leave empty ([]) or at most 1 very broad, non-specific note — never narrate benign sites, searches, videos, apps, or daily routines"],
   "high_confidence_flags": [
     {
       "id": "hc_1",
@@ -853,7 +1181,7 @@ export function buildDailyReviewSystemPrompt(
     {
       "device": "Device Name",
       "status": "healthy" | "gaps_detected" | "stopped_by_user" | "tamper_alert",
-      "note": "Brief status note"
+      "note": "Brief logging/integrity status only (do not summarize benign personal activity)"
     }
   ]
 }`
@@ -870,6 +1198,7 @@ export interface AiCallResult {
   provider: ByokProvider;
   tier_used: AiTier;
   token_usage?: { input?: number; output?: number; total?: number };
+  truncated?: boolean;
   error?: string;
 }
 
@@ -1105,11 +1434,13 @@ async function callGeminiOnce(
   }
 
   const data = await resp.json();
-  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const candidate = data?.candidates?.[0];
+  const parts = candidate?.content?.parts || [];
   const text = parts
     .map((p: any) => (typeof p?.text === "string" ? p.text : ""))
     .join("")
     .trim();
+  const finishReason = String(candidate?.finishReason || "");
 
   const u = data?.usageMetadata || {};
   return {
@@ -1122,6 +1453,7 @@ async function callGeminiOnce(
       output: u.candidatesTokenCount,
       total: u.totalTokenCount,
     },
+    truncated: finishReason === "MAX_TOKENS",
     error: text ? undefined : "Empty response from Gemini",
   };
 }
@@ -1137,7 +1469,7 @@ async function callAnthropic(
     try {
       const payload: Record<string, any> = {
         model,
-        max_tokens: 4096,
+        max_tokens: 8192,
         temperature: 0.2,
         system: systemPrompt,
         messages: [{ role: "user", content: userContent }],
@@ -1182,6 +1514,7 @@ async function callAnthropic(
           total:
             (data?.usage?.input_tokens || 0) + (data?.usage?.output_tokens || 0),
         },
+        truncated: data?.stop_reason === "max_tokens",
         error: text ? undefined : "Empty response from Anthropic",
       };
     } catch (err: any) {
@@ -1259,6 +1592,9 @@ async function callResponsesApiWithSearch(
         output: data?.usage?.output_tokens,
         total: data?.usage?.total_tokens,
       },
+      truncated:
+        data?.status === "incomplete" &&
+        data?.incomplete_details?.reason === "max_output_tokens",
       error: text ? undefined : `Empty response from ${provider} responses API`,
     };
   } catch (err: any) {
@@ -1362,7 +1698,8 @@ async function callOpenAICompatible(
       };
     }
     const data = await resp.json();
-    const text = (data?.choices?.[0]?.message?.content || "").trim();
+    const choice = data?.choices?.[0];
+    const text = (choice?.message?.content || "").trim();
     return {
       text,
       model: effectiveModel,
@@ -1373,6 +1710,7 @@ async function callOpenAICompatible(
         output: data?.usage?.completion_tokens,
         total: data?.usage?.total_tokens,
       },
+      truncated: choice?.finish_reason === "length",
       error: text ? undefined : `Empty response from ${provider}`,
     };
   } catch (err: any) {
@@ -1410,7 +1748,12 @@ export function extractJsonObject(raw: string): any {
 
 export function normalizeDailyReport(
   parsed: any,
-  stats: { total_events: number; devices_active: number; report_date: string }
+  stats: {
+    total_events: number;
+    devices_active: number;
+    report_date: string;
+    chunks_reviewed?: number;
+  }
 ): DailyReportPayload {
   const hc: HighConfidenceFlag[] = Array.isArray(parsed?.high_confidence_flags)
     ? parsed.high_confidence_flags.map((f: any, i: number) => ({
@@ -1486,13 +1829,503 @@ export function normalizeDailyReport(
           : "Daily accountability review completed.")
     ),
     clean_highlights: Array.isArray(parsed?.clean_highlights)
-      ? parsed.clean_highlights.map(String).slice(0, 5)
+      ? parsed.clean_highlights
+          .map((h: any) => String(h || "").trim())
+          .filter(Boolean)
+          .slice(0, 2)
       : [],
     high_confidence_flags: hc,
     review_recommended: rev,
     circumvention_notices: circ,
     device_integrity_summary: devSummary,
     stats,
+  };
+}
+
+// ── Multi-Part Report Merger & Chunked AI Runner ─────────────────────────────
+
+function normalizeDedupKey(s: string): string {
+  return String(s || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function parseTimestampMs(ts: string): number | null {
+  if (!ts) return null;
+  const iso = Date.parse(ts);
+  if (Number.isFinite(iso)) return iso;
+  const hm = ts.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (hm) {
+    return (Number(hm[1]) * 3600 + Number(hm[2]) * 60 + Number(hm[3] || 0)) * 1000;
+  }
+  return null;
+}
+
+function timestampsCloseOrMissing(a: string, b: string): boolean {
+  const ta = a.trim();
+  const tb = b.trim();
+  if (!ta || !tb || ta === tb) return true;
+  const ma = parseTimestampMs(ta);
+  const mb = parseTimestampMs(tb);
+  if (ma === null || mb === null) return false;
+  return Math.abs(ma - mb) <= 5 * 60 * 1000;
+}
+
+const RISK_RANK: Record<"low" | "medium" | "high", number> = {
+  low: 1,
+  medium: 2,
+  high: 3,
+};
+
+const DEVICE_STATUS_RANK: Record<DeviceIntegritySummary["status"], number> = {
+  healthy: 0,
+  gaps_detected: 1,
+  stopped_by_user: 2,
+  tamper_alert: 3,
+};
+
+/**
+ * Combines 1 or more partial DailyReportPayloads produced by chronological
+ * chunk reviews into a single unified, deduplicated DailyReportPayload.
+ */
+export function mergeDailyReports(
+  partialReports: DailyReportPayload[],
+  stats: {
+    total_events: number;
+    devices_active: number;
+    report_date: string;
+    chunks_reviewed?: number;
+  }
+): DailyReportPayload {
+  if (partialReports.length === 0) {
+    return {
+      overall_status: "clean",
+      executive_summary:
+        "No concerning activity or device integrity issues were found today.",
+      clean_highlights: [],
+      high_confidence_flags: [],
+      review_recommended: [],
+      circumvention_notices: [],
+      device_integrity_summary: [],
+      stats,
+    };
+  }
+
+  if (partialReports.length === 1) {
+    return {
+      ...partialReports[0],
+      stats,
+    };
+  }
+
+  // 1. Merge & deduplicate high_confidence_flags
+  const hc: HighConfidenceFlag[] = [];
+  const hcIndex = new Map<string, number>();
+  for (const part of partialReports) {
+    for (const f of part.high_confidence_flags || []) {
+      const key = `${normalizeDedupKey(f.device)}|${normalizeDedupKey(f.title)}|${normalizeDedupKey(f.timestamp)}`;
+      const existingIdx = hcIndex.get(key);
+      if (existingIdx !== undefined) {
+        const existing = hc[existingIdx];
+        const mergedEvidence = Array.from(
+          new Set([...(existing.evidence || []), ...(f.evidence || [])].filter(Boolean))
+        );
+        existing.evidence = mergedEvidence;
+      } else {
+        hcIndex.set(key, hc.length);
+        hc.push({ ...f, id: `hc_${hc.length + 1}` });
+      }
+    }
+  }
+
+  // 2. Merge & deduplicate review_recommended
+  const rev: ReviewRecommendedItem[] = [];
+  const revSeen = new Set<string>();
+  for (const part of partialReports) {
+    for (const r of part.review_recommended || []) {
+      const key = `${normalizeDedupKey(r.device)}|${normalizeDedupKey(r.title)}|${normalizeDedupKey(r.timestamp)}`;
+      if (revSeen.has(key)) continue;
+      revSeen.add(key);
+      rev.push({ ...r, id: `rev_${rev.length + 1}` });
+    }
+  }
+
+  // 3. Merge & deduplicate circumvention_notices (handling device-header duplicates across parts)
+  const circ: CircumventionNotice[] = [];
+  for (const part of partialReports) {
+    for (const c of part.circumvention_notices || []) {
+      const match = circ.find(
+        (existing) =>
+          normalizeDedupKey(existing.device) === normalizeDedupKey(c.device) &&
+          normalizeDedupKey(existing.title) === normalizeDedupKey(c.title) &&
+          timestampsCloseOrMissing(existing.timestamp, c.timestamp)
+      );
+      if (match) {
+        if (RISK_RANK[c.risk_level] > RISK_RANK[match.risk_level]) {
+          match.risk_level = c.risk_level;
+        }
+        if (!match.timestamp && c.timestamp) match.timestamp = c.timestamp;
+      } else {
+        circ.push({ ...c, id: `circ_${circ.length + 1}` });
+      }
+    }
+  }
+
+  // 4. Merge device_integrity_summary per device (keeping highest severity)
+  const devMap = new Map<
+    string,
+    { device: string; status: DeviceIntegritySummary["status"]; notes: string[] }
+  >();
+  for (const part of partialReports) {
+    for (const d of part.device_integrity_summary || []) {
+      const key = d.device.trim().toLowerCase() || "device";
+      const cur = devMap.get(key);
+      const note = d.note.trim();
+      if (!cur) {
+        devMap.set(key, {
+          device: d.device,
+          status: d.status,
+          notes: note ? [note] : [],
+        });
+      } else {
+        const curRank = DEVICE_STATUS_RANK[cur.status];
+        const nextRank = DEVICE_STATUS_RANK[d.status];
+        if (nextRank > curRank) {
+          cur.status = d.status;
+          cur.notes = note ? [note] : [];
+        } else if (nextRank === curRank && note && cur.status !== "healthy") {
+          if (!cur.notes.some((n) => normalizeDedupKey(n) === normalizeDedupKey(note))) {
+            cur.notes.push(note);
+          }
+        }
+      }
+    }
+  }
+  const devSummary: DeviceIntegritySummary[] = Array.from(devMap.values()).map((d) => ({
+    device: d.device,
+    status: d.status,
+    note: d.notes.join("; "),
+  }));
+
+  // 5. Re-derive overall_status deterministically
+  let status: ReportStatus = "clean";
+  if (hc.length > 0) {
+    status = "high_confidence";
+  } else if (circ.some((c) => c.risk_level === "high" || c.risk_level === "medium")) {
+    status = "integrity_notice";
+  } else if (rev.length > 0 || circ.length > 0) {
+    status = "review_recommended";
+  }
+
+  // 6. Compose unified executive_summary & clean_highlights
+  let executiveSummary: string;
+  let cleanHighlights: string[] = [];
+
+  if (status === "clean") {
+    executiveSummary =
+      "Normal everyday device usage today with no concerning searches, content, or device integrity issues detected.";
+    cleanHighlights = [];
+  } else {
+    const nonCleanSummaries = Array.from(
+      new Set(
+        partialReports
+          .filter((p) => p.overall_status !== "clean")
+          .map((p) => p.executive_summary.trim())
+          .filter(Boolean)
+      )
+    );
+    executiveSummary =
+      nonCleanSummaries.length > 0
+        ? nonCleanSummaries.join(" ")
+        : "Daily accountability review completed with items requiring attention.";
+    cleanHighlights = [];
+  }
+
+  return {
+    overall_status: status,
+    executive_summary: executiveSummary,
+    clean_highlights: cleanHighlights,
+    high_confidence_flags: hc,
+    review_recommended: rev,
+    circumvention_notices: circ,
+    device_integrity_summary: devSummary,
+    stats,
+  };
+}
+
+function isContextLengthError(err?: string): boolean {
+  if (!err) return false;
+  return /context[_\s-]?length|maximum context|too many tokens|token limit|prompt is too long|request too large|payload too large|input.*too long|exceeds.*(limit|maximum)|HTTP 413/i.test(
+    err
+  );
+}
+
+function addTokenUsage(
+  a?: { input?: number; output?: number; total?: number },
+  b?: { input?: number; output?: number; total?: number }
+): { input?: number; output?: number; total?: number } | undefined {
+  if (!a && !b) return undefined;
+  const input = (a?.input || 0) + (b?.input || 0);
+  const output = (a?.output || 0) + (b?.output || 0);
+  const total = (a?.total || 0) + (b?.total || 0) || input + output;
+  return {
+    input: input || undefined,
+    output: output || undefined,
+    total: total || undefined,
+  };
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, concurrency), items.length) },
+    async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= items.length) break;
+        results[idx] = await fn(items[idx], idx);
+      }
+    }
+  );
+  await Promise.all(workers);
+  return results;
+}
+
+export interface DailyReviewRunResult {
+  report: DailyReportPayload;
+  modelUsed: string;
+  provider: ByokProvider;
+  model: string;
+  aiTier: AiTier;
+  tokenUsage?: { input?: number; output?: number; total?: number };
+  chunksReviewed: number;
+  error?: string;
+}
+
+/**
+ * Runs a complete daily AI review across 1 or more chronological digest chunks so
+ * large days are NEVER truncated. Automatically splits a chunk in half if the model
+ * reports output truncation (`MAX_TOKENS` / `length`), returns truncated JSON, or
+ * hits a provider context-length limit.
+ */
+export async function reviewDailyActivity(
+  settings: AiUserSettings,
+  systemPrompt: string,
+  reportDate: string,
+  devices: DeviceStatusSnapshot[],
+  events: ActivityEventInput[],
+  opts?: {
+    modelOverride?: string;
+    thinkingLevel?: GeminiThinkingLevel;
+    maxChunkChars?: number;
+    callModel?: typeof callReasoningModel;
+  }
+): Promise<DailyReviewRunResult> {
+  const callModel = opts?.callModel || callReasoningModel;
+  const maxChunkChars = opts?.maxChunkChars ?? MAX_DIGEST_CHARS;
+  const { chunks, stats } = compileDailyDigestChunks(
+    reportDate,
+    devices,
+    events,
+    maxChunkChars
+  );
+
+  const totalEventsByDevice = new Map<number, number>();
+  for (const e of events) {
+    totalEventsByDevice.set(e.device_id, (totalEventsByDevice.get(e.device_id) || 0) + 1);
+  }
+
+  interface LeafOutcome {
+    partials: DailyReportPayload[];
+    provider: ByokProvider;
+    model: string;
+    tierUsed: AiTier;
+    tokenUsage?: { input?: number; output?: number; total?: number };
+    chunksCount: number;
+    error?: string;
+  }
+
+  const evaluateEvents = async (
+    chunkEvents: ActivityEventInput[],
+    partIndex: number,
+    partTotal: number,
+    depth: number,
+    preRenderedDigest?: string
+  ): Promise<LeafOutcome> => {
+    const digestText =
+      preRenderedDigest ??
+      renderDigestFromSortedEvents(
+        reportDate,
+        devices,
+        chunkEvents,
+        partTotal > 1
+          ? {
+              index: partIndex,
+              total: partTotal,
+              totalDayEvents: stats.total_events,
+              totalEventsByDevice,
+            }
+          : undefined
+      );
+
+    const aiRes = await callModel(settings, systemPrompt, digestText, {
+      modelOverride: opts?.modelOverride,
+      thinkingLevel: opts?.thinkingLevel,
+    });
+
+    const canAutoSplit = depth < MAX_AUTO_SPLIT_DEPTH && chunkEvents.length >= 4;
+
+    // Auto-split if the provider hit context length or truncated output
+    if (aiRes.error) {
+      if (canAutoSplit && isContextLengthError(aiRes.error)) {
+        const [left, right] = splitEventsInHalf(chunkEvents);
+        if (left.length > 0 && right.length > 0) {
+          const [lOut, rOut] = await Promise.all([
+            evaluateEvents(left, 1, 2, depth + 1),
+            evaluateEvents(right, 2, 2, depth + 1),
+          ]);
+          const err = lOut.error || rOut.error;
+          return {
+            partials: [...lOut.partials, ...rOut.partials],
+            provider: lOut.provider,
+            model: lOut.model,
+            tierUsed: lOut.tierUsed,
+            tokenUsage: addTokenUsage(lOut.tokenUsage, rOut.tokenUsage),
+            chunksCount: lOut.chunksCount + rOut.chunksCount,
+            error: err,
+          };
+        }
+      }
+      return {
+        partials: [],
+        provider: aiRes.provider,
+        model: aiRes.model,
+        tierUsed: aiRes.tier_used,
+        tokenUsage: aiRes.token_usage,
+        chunksCount: 1,
+        error: aiRes.error,
+      };
+    }
+
+    let parsed: any = null;
+    let parseError: string | null = null;
+    try {
+      parsed = extractJsonObject(aiRes.text);
+    } catch (e: any) {
+      parseError = e?.message || "Invalid JSON from AI";
+    }
+
+    if ((aiRes.truncated || parseError) && canAutoSplit) {
+      const [left, right] = splitEventsInHalf(chunkEvents);
+      if (left.length > 0 && right.length > 0) {
+        const [lOut, rOut] = await Promise.all([
+          evaluateEvents(left, 1, 2, depth + 1),
+          evaluateEvents(right, 2, 2, depth + 1),
+        ]);
+        const err = lOut.error || rOut.error;
+        return {
+          partials: [...lOut.partials, ...rOut.partials],
+          provider: lOut.provider,
+          model: lOut.model,
+          tierUsed: lOut.tierUsed,
+          tokenUsage: addTokenUsage(
+            aiRes.token_usage,
+            addTokenUsage(lOut.tokenUsage, rOut.tokenUsage)
+          ),
+          chunksCount: lOut.chunksCount + rOut.chunksCount,
+          error: err,
+        };
+      }
+    }
+
+    if (parseError) {
+      return {
+        partials: [],
+        provider: aiRes.provider,
+        model: aiRes.model,
+        tierUsed: aiRes.tier_used,
+        tokenUsage: aiRes.token_usage,
+        chunksCount: 1,
+        error: parseError,
+      };
+    }
+
+    const partReport = normalizeDailyReport(parsed, {
+      total_events: chunkEvents.length,
+      devices_active: new Set(chunkEvents.map((e) => e.device_id)).size,
+      report_date: reportDate,
+    });
+
+    return {
+      partials: [partReport],
+      provider: aiRes.provider,
+      model: aiRes.model,
+      tierUsed: aiRes.tier_used,
+      tokenUsage: aiRes.token_usage,
+      chunksCount: 1,
+    };
+  };
+
+  const outcomes = await mapWithConcurrency(
+    chunks,
+    CHUNK_CONCURRENCY,
+    (chunk) =>
+      evaluateEvents(chunk.events, chunk.index, chunk.total, 0, chunk.digestText)
+  );
+
+  let totalUsage: { input?: number; output?: number; total?: number } | undefined;
+  let totalChunks = 0;
+  const allPartials: DailyReportPayload[] = [];
+  let firstError: string | undefined;
+
+  for (const o of outcomes) {
+    totalUsage = addTokenUsage(totalUsage, o.tokenUsage);
+    totalChunks += o.chunksCount;
+    if (o.error && !firstError) firstError = o.error;
+    allPartials.push(...o.partials);
+  }
+
+  const firstMeta = outcomes[0];
+  const provider: ByokProvider = firstMeta?.provider || settings.byok_provider;
+  const model = firstMeta?.model || settings.byok_model || DEFAULT_GEMINI_MODEL;
+  const aiTier: AiTier = firstMeta?.tierUsed || settings.ai_tier;
+  const modelUsed = `${provider}:${model}`;
+
+  const fullStats = {
+    ...stats,
+    report_date: reportDate,
+    chunks_reviewed: totalChunks,
+  };
+
+  if (firstError) {
+    return {
+      report: mergeDailyReports([], fullStats),
+      modelUsed,
+      provider,
+      model,
+      aiTier,
+      tokenUsage: totalUsage,
+      chunksReviewed: totalChunks,
+      error: firstError,
+    };
+  }
+
+  const mergedReport = mergeDailyReports(allPartials, fullStats);
+  return {
+    report: mergedReport,
+    modelUsed,
+    provider,
+    model,
+    aiTier,
+    tokenUsage: totalUsage,
+    chunksReviewed: totalChunks,
   };
 }
 
@@ -1584,8 +2417,13 @@ export async function generateDailyReportForUser(
     };
   });
 
-  const { digestText, stats } = compileDailyDigest(dateStr, devices, events);
-  const fullStats = { ...stats, report_date: dateStr };
+  const activeDeviceIds = new Set(events.map((e) => e.device_id));
+  const fullStats = {
+    total_events: events.length,
+    devices_active: activeDeviceIds.size,
+    report_date: dateStr,
+    chunks_reviewed: 1,
+  };
 
   let reportPayload: DailyReportPayload;
   let modelUsed = "none";
@@ -1601,7 +2439,7 @@ export async function generateDailyReportForUser(
         devices.length === 0
           ? "No devices were linked to this account yet."
           : "No activity was recorded on your linked devices today, and no integrity issues were detected.",
-      clean_highlights: ["Quiet day with no activity flags."],
+      clean_highlights: [],
       high_confidence_flags: [],
       review_recommended: [],
       circumvention_notices: [],
@@ -1619,17 +2457,22 @@ export async function generateDailyReportForUser(
       settings.enabled_categories,
       exemptApps
     );
-    const aiRes = await callReasoningModel(settings, systemPrompt, digestText);
-    modelUsed = `${aiRes.provider}:${aiRes.model}`;
-    aiTier = aiRes.tier_used;
-    tokenUsageJson = aiRes.token_usage ? JSON.stringify(aiRes.token_usage) : null;
+    const reviewRes = await reviewDailyActivity(
+      settings,
+      systemPrompt,
+      dateStr,
+      devices,
+      events
+    );
+    modelUsed = reviewRes.modelUsed;
+    aiTier = reviewRes.aiTier;
+    tokenUsageJson = reviewRes.tokenUsage ? JSON.stringify(reviewRes.tokenUsage) : null;
 
-    if (aiRes.error) {
-      throw new Error(`AI review failed (${modelUsed}): ${aiRes.error}`);
+    if (reviewRes.error) {
+      throw new Error(`AI review failed (${modelUsed}): ${reviewRes.error}`);
     }
 
-    const parsed = extractJsonObject(aiRes.text);
-    reportPayload = normalizeDailyReport(parsed, fullStats);
+    reportPayload = reviewRes.report;
   }
 
   const now = new Date().toISOString();

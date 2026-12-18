@@ -2,11 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { queryOne } from "@/lib/db";
 import {
-  compileDailyDigest,
   buildDailyReviewSystemPrompt,
-  callReasoningModel,
-  extractJsonObject,
-  normalizeDailyReport,
+  reviewDailyActivity,
   getAiUserSettings,
   type ActivityEventInput,
   type ContextRule,
@@ -171,31 +168,37 @@ export async function POST(req: NextRequest) {
       },
     ];
 
-    const { digestText, stats } = compileDailyDigest(reportDate, devices, events);
     const systemPrompt = buildDailyReviewSystemPrompt(strictness, rules);
 
     const t0 = Date.now();
-    const aiRes = await callReasoningModel(effectiveSettings, systemPrompt, digestText, {
-      modelOverride,
-      thinkingLevel,
-    });
+    const reviewRes = await reviewDailyActivity(
+      effectiveSettings,
+      systemPrompt,
+      reportDate,
+      devices,
+      events,
+      {
+        modelOverride,
+        thinkingLevel,
+      }
+    );
     const elapsedMs = Date.now() - t0;
 
-    if (aiRes.error) {
+    if (reviewRes.error) {
       return NextResponse.json(
         {
           ok: false,
-          model: `${aiRes.provider}:${aiRes.model}`,
-          tier_used: aiRes.tier_used,
+          model: reviewRes.modelUsed,
+          tier_used: reviewRes.aiTier,
           elapsed_ms: elapsedMs,
-          error: aiRes.error,
+          chunks_reviewed: reviewRes.chunksReviewed,
+          error: reviewRes.error,
         },
         { status: 502 }
       );
     }
 
-    const parsed = extractJsonObject(aiRes.text);
-    const report = normalizeDailyReport(parsed, { ...stats, report_date: reportDate });
+    const report = reviewRes.report;
 
     let emailSent = false;
     let emailError: string | null = null;
@@ -242,10 +245,11 @@ export async function POST(req: NextRequest) {
       ok: true,
       recipient_only: recipientEmail,
       strictness,
-      model: `${aiRes.provider}:${aiRes.model}`,
-      tier_used: aiRes.tier_used,
+      model: reviewRes.modelUsed,
+      tier_used: reviewRes.aiTier,
+      chunks_reviewed: reviewRes.chunksReviewed,
       elapsed_ms: elapsedMs,
-      token_usage: aiRes.token_usage,
+      token_usage: reviewRes.tokenUsage,
       email_sent: emailSent,
       email_error: emailError,
       report,

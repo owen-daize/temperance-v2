@@ -72,7 +72,12 @@ interface DailyReportItem {
       status: string;
       note: string;
     }[];
-    stats?: { total_events: number; devices_active: number; report_date: string };
+    stats?: {
+      total_events: number;
+      devices_active: number;
+      report_date: string;
+      chunks_reviewed?: number;
+    };
   };
   notes: ReportNote[];
 }
@@ -1196,6 +1201,8 @@ export default function DashboardClient({
                       <div style={{ fontSize: "0.8em", color: "var(--text-light)", marginTop: 12 }}>
                         Model: {selectedReport.model_used || "n/a"} &middot; Mode: {selectedReport.ai_tier} &middot;{" "}
                         {selectedReport.data.stats?.total_events ?? 0} events reviewed
+                        {(selectedReport.data.stats?.chunks_reviewed ?? 1) > 1 &&
+                          ` (${selectedReport.data.stats!.chunks_reviewed} parts)`}
                       </div>
                     </div>
 

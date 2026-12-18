@@ -14,7 +14,7 @@
  */
 
 import { queryAll, queryOne } from "@/lib/db";
-import { sendDailyReportEmail, sendImmediateAlertEmail } from "@/lib/email";
+import { sendDailyReportEmail, sendImmediateAlertEmail, purgeSentEmails } from "@/lib/email";
 import { sendPushToUser } from "@/lib/push";
 import type { DailyReportPayload } from "@/lib/ai-review";
 
@@ -170,45 +170,55 @@ export async function dispatchDailyReportNotifications(
     ...partners.map((p) => ({ id: p.id, email: p.email, role: "partner" as const })),
   ];
 
-  for (const r of recipients) {
-    const prefs = await getUserNotificationPrefs(r.id, r.role);
-    if (!prefs.daily_report) continue;
+  try {
+    for (const r of recipients) {
+      const prefs = await getUserNotificationPrefs(r.id, r.role);
+      if (!prefs.daily_report) continue;
 
-    let pushDelivered = 0;
-    if (prefs.notify_via_push) {
-      try {
-        pushDelivered = await sendPushToUser(r.id, {
-          title:
-            r.role === "partner"
-              ? `Daily Report (${userEmail}): ${statusLabel[report.overall_status] || "Ready"}`
-              : `Your Daily Report (${reportDate}): ${statusLabel[report.overall_status] || "Ready"}`,
-          body: report.executive_summary.slice(0, 180),
-          url: "/dashboard",
-          tag: `daily-report-${reportDate}`,
-        });
-        pushesSent += pushDelivered;
-      } catch (e) {
-        console.warn("Daily report push failed for user", r.id, e);
+      let pushDelivered = 0;
+      if (prefs.notify_via_push) {
+        try {
+          pushDelivered = await sendPushToUser(r.id, {
+            title:
+              r.role === "partner"
+                ? `Daily Report (${userEmail}): ${statusLabel[report.overall_status] || "Ready"}`
+                : `Your Daily Report (${reportDate}): ${statusLabel[report.overall_status] || "Ready"}`,
+            body: report.executive_summary.slice(0, 180),
+            url: "/dashboard",
+            tag: `daily-report-${reportDate}`,
+          });
+          pushesSent += pushDelivered;
+        } catch (e) {
+          console.warn("Daily report push failed for user", r.id, e);
+        }
+      }
+
+      // Send email if enabled, OR as fallback if push was the only channel and failed/had 0 subs
+      if (prefs.notify_via_email || (prefs.notify_via_push && pushDelivered === 0)) {
+        try {
+          await sendDailyReportEmail(r.email, {
+            subjectUserEmail: userEmail,
+            recipientRole: r.role,
+            reportDate,
+            overallStatus: report.overall_status,
+            executiveSummary: report.executive_summary,
+            highConfidenceCount: report.high_confidence_flags.length,
+            reviewCount: report.review_recommended.length,
+            circumventionCount: report.circumvention_notices.length,
+            highlights,
+            deferCleanup: true,
+          });
+          emailsSent++;
+        } catch (e) {
+          console.warn("Daily report email failed for", r.email, e);
+        }
       }
     }
-
-    // Send email if enabled, OR as fallback if push was the only channel and failed/had 0 subs
-    if (prefs.notify_via_email || (prefs.notify_via_push && pushDelivered === 0)) {
-      try {
-        await sendDailyReportEmail(r.email, {
-          subjectUserEmail: userEmail,
-          recipientRole: r.role,
-          reportDate,
-          overallStatus: report.overall_status,
-          executiveSummary: report.executive_summary,
-          highConfidenceCount: report.high_confidence_flags.length,
-          reviewCount: report.review_recommended.length,
-          circumventionCount: report.circumvention_notices.length,
-          highlights,
-        });
-        emailsSent++;
-      } catch (e) {
-        console.warn("Daily report email failed for", r.email, e);
+  } finally {
+    if (emailsSent > 0) {
+      const purge = await purgeSentEmails({ delayMs: 2000, retryIfEmpty: true });
+      if (!purge.ok) {
+        console.warn("Daily report sent-mail purge warning:", purge.error);
       }
     }
   }
@@ -253,39 +263,49 @@ export async function dispatchImmediatePartnerAlert(
     }
   }
 
-  for (const r of recipients) {
-    const prefs = await getUserNotificationPrefs(r.id, r.role);
-    if (!opts.mandatory && !prefs.immediate_alerts) continue;
+  try {
+    for (const r of recipients) {
+      const prefs = await getUserNotificationPrefs(r.id, r.role);
+      if (!opts.mandatory && !prefs.immediate_alerts) continue;
 
-    let pushDelivered = 0;
-    if (prefs.notify_via_push) {
-      try {
-        pushDelivered = await sendPushToUser(r.id, {
-          title: `Temperance: ${opts.headline}`,
-          body: opts.detail.slice(0, 180),
-          url: "/dashboard",
-          tag: `alert-${Date.now()}`,
-        });
-        pushesSent += pushDelivered;
-      } catch (e) {
-        console.warn("Immediate alert push failed for user", r.id, e);
+      let pushDelivered = 0;
+      if (prefs.notify_via_push) {
+        try {
+          pushDelivered = await sendPushToUser(r.id, {
+            title: `Temperance: ${opts.headline}`,
+            body: opts.detail.slice(0, 180),
+            url: "/dashboard",
+            tag: `alert-${Date.now()}`,
+          });
+          pushesSent += pushDelivered;
+        } catch (e) {
+          console.warn("Immediate alert push failed for user", r.id, e);
+        }
+      }
+
+      if (
+        prefs.notify_via_email ||
+        (opts.mandatory && pushDelivered === 0)
+      ) {
+        try {
+          await sendImmediateAlertEmail(r.email, {
+            subject: opts.subject,
+            headline: opts.headline,
+            detail: opts.detail,
+            severity: opts.severity,
+            deferCleanup: true,
+          });
+          emailsSent++;
+        } catch (e) {
+          console.warn("Immediate alert email failed for", r.email, e);
+        }
       }
     }
-
-    if (
-      prefs.notify_via_email ||
-      (opts.mandatory && pushDelivered === 0)
-    ) {
-      try {
-        await sendImmediateAlertEmail(r.email, {
-          subject: opts.subject,
-          headline: opts.headline,
-          detail: opts.detail,
-          severity: opts.severity,
-        });
-        emailsSent++;
-      } catch (e) {
-        console.warn("Immediate alert email failed for", r.email, e);
+  } finally {
+    if (emailsSent > 0) {
+      const purge = await purgeSentEmails({ delayMs: 2000, retryIfEmpty: true });
+      if (!purge.ok) {
+        console.warn("Immediate alert sent-mail purge warning:", purge.error);
       }
     }
   }

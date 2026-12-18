@@ -11,6 +11,8 @@
  */
 
 import nodemailer from "nodemailer";
+import * as tls from "tls";
+import type { Duplex } from "stream";
 
 const transporter = nodemailer.createTransport({
   host: "smtp.gmail.com",
@@ -24,12 +26,290 @@ const transporter = nodemailer.createTransport({
 
 const FROM = `"Temperance" <${process.env.SMTP_EMAIL}>`;
 
-async function send(to: string, subject: string, html: string) {
+// ── Gmail IMAP Sent-Mail Auto-Purge ──────────────────────────────────────────
+//
+// Permanently deletes sent messages from the dedicated Temperance Gmail account
+// (Sent Mail, any archived sent copies in All Mail, and Trash) so the account
+// owner cannot read users' accountability reports or alerts from Gmail.
+
+function imapQuote(str: string): string {
+  return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function parseListMailboxes(listResp: string): {
+  sent: string;
+  allMail: string;
+  trash: string;
+} {
+  let sent = "[Gmail]/Sent Mail";
+  let allMail = "[Gmail]/All Mail";
+  let trash = "[Gmail]/Trash";
+
+  const lines = listResp.split(/\r?\n/);
+  for (const line of lines) {
+    const m = line.match(/^\* LIST \(([^)]*)\)\s+(?:"(?:\\.|[^"\\])*"|NIL)\s+(.+)$/i);
+    if (!m) continue;
+    const flags = m[1];
+    let name = m[2].trim();
+    if (name.startsWith('"') && name.endsWith('"')) {
+      name = name.slice(1, -1).replace(/\\(["\\])/g, "$1");
+    }
+    if (!name) continue;
+    if (/\\Sent\b/i.test(flags)) sent = name;
+    else if (/\\All\b/i.test(flags)) allMail = name;
+    else if (/\\Trash\b/i.test(flags)) trash = name;
+  }
+
+  return { sent, allMail, trash };
+}
+
+function parseSearchUids(searchResp: string): string[] {
+  const uids: string[] = [];
+  const matches = searchResp.matchAll(/^\* SEARCH([^\r\n]*)/gim);
+  for (const m of matches) {
+    const nums = m[1].match(/\d+/g);
+    if (nums) uids.push(...nums);
+  }
+  return uids;
+}
+
+export interface PurgeSentEmailsResult {
+  ok: boolean;
+  purgedSent: number;
+  purgedAllMail: number;
+  purgedTrash: number;
+  error?: string;
+}
+
+export interface PurgeSentEmailsOptions {
+  delayMs?: number;
+  retryIfEmpty?: boolean;
+  retryDelayMs?: number;
+  timeoutMs?: number;
+  /** Optional override for unit testing (defaults to tls.connect to imap.gmail.com:993). */
+  connectSocket?: () => Duplex;
+  userOverride?: string;
+  passOverride?: string;
+}
+
+/**
+ * Permanently deletes all sent emails from Gmail's Sent Mail, All Mail (only messages
+ * sent FROM the Temperance SMTP address), and Trash so no user reports or alerts remain
+ * readable in the sender mailbox.
+ *
+ * Uses raw IMAP over TLS (compatible with Vercel serverless without ImapFlow hangs).
+ * Best-effort: never throws so SMTP callers do not falsely report delivery failures.
+ */
+export async function purgeSentEmails(
+  opts?: PurgeSentEmailsOptions
+): Promise<PurgeSentEmailsResult> {
+  const user = (opts?.userOverride ?? process.env.SMTP_EMAIL ?? "").trim();
+  const pass = (opts?.passOverride ?? process.env.SMTP_PASSWORD ?? "").trim();
+  if (!user || !pass) {
+    return { ok: false, purgedSent: 0, purgedAllMail: 0, purgedTrash: 0, error: "SMTP credentials not configured" };
+  }
+
+  const delayMs = opts?.delayMs ?? 2000;
+  const retryIfEmpty = opts?.retryIfEmpty ?? true;
+  const retryDelayMs = opts?.retryDelayMs ?? 1500;
+  const timeoutMs = opts?.timeoutMs ?? 15000;
+
+  if (delayMs > 0) {
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+
+  return new Promise<PurgeSentEmailsResult>((resolve) => {
+    let settled = false;
+    const finish = (res: PurgeSentEmailsResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
+      resolve(res);
+    };
+
+    const socket: Duplex = opts?.connectSocket
+      ? opts.connectSocket()
+      : tls.connect(993, "imap.gmail.com", { servername: "imap.gmail.com" });
+
+    let buf = "";
+    let onDataHook: (() => void) | null = null;
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        purgedSent: 0,
+        purgedAllMail: 0,
+        purgedTrash: 0,
+        error: "IMAP cleanup timed out",
+      });
+    }, timeoutMs);
+
+    socket.on("error", (err: Error) => {
+      finish({
+        ok: false,
+        purgedSent: 0,
+        purgedAllMail: 0,
+        purgedTrash: 0,
+        error: err?.message || "IMAP socket error",
+      });
+    });
+
+    socket.on("data", (chunk: Buffer | string) => {
+      buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (onDataHook) onDataHook();
+    });
+
+    function waitForLine(pattern: RegExp): Promise<string> {
+      return new Promise((res, rej) => {
+        const check = () => {
+          const m = pattern.exec(buf);
+          if (m) {
+            const endIdx = m.index + m[0].length;
+            const snapshot = buf.slice(0, endIdx);
+            buf = buf.slice(endIdx);
+            onDataHook = null;
+            res(snapshot);
+            return true;
+          }
+          return false;
+        };
+        if (check()) return;
+        onDataHook = () => {
+          if (settled) {
+            onDataHook = null;
+            rej(new Error("IMAP connection closed"));
+            return;
+          }
+          check();
+        };
+      });
+    }
+
+    let tagN = 0;
+    async function cmd(command: string): Promise<{ raw: string; ok: boolean }> {
+      const t = `A${++tagN}`;
+      socket.write(`${t} ${command}\r\n`);
+      const raw = await waitForLine(new RegExp(`^${t} (?:OK|NO|BAD)[^\\r\\n]*\\r?\\n`, "m"));
+      const ok = new RegExp(`^${t} OK\\b`, "m").test(raw);
+      return { raw, ok };
+    }
+
+    async function moveUidsToTrash(uids: string[], trashBox: string): Promise<void> {
+      const quotedTrash = imapQuote(trashBox);
+      for (let i = 0; i < uids.length; i += 200) {
+        const batch = uids.slice(i, i + 200).join(",");
+        const mv = await cmd(`UID MOVE ${batch} ${quotedTrash}`);
+        if (!mv.ok) {
+          // Fallback for servers without RFC 6851 MOVE
+          await cmd(`UID COPY ${batch} ${quotedTrash}`);
+          await cmd(`UID STORE ${batch} +FLAGS.SILENT (\\Deleted)`);
+          await cmd(`EXPUNGE`);
+        }
+      }
+    }
+
+    (async () => {
+      let purgedSent = 0;
+      let purgedAllMail = 0;
+      let purgedTrash = 0;
+
+      try {
+        await waitForLine(/^\* (?:OK|PREAUTH)[^\r\n]*\r?\n/m);
+
+        const login = await cmd(`LOGIN ${imapQuote(user)} ${imapQuote(pass)}`);
+        if (!login.ok) {
+          throw new Error("IMAP login failed");
+        }
+
+        // Auto-discover Gmail special-use folder names (handles locale differences like [Gmail]/Bin)
+        const listRes = await cmd(`LIST "" "*"`);
+        const boxes = listRes.ok
+          ? parseListMailboxes(listRes.raw)
+          : { sent: "[Gmail]/Sent Mail", allMail: "[Gmail]/All Mail", trash: "[Gmail]/Trash" };
+
+        // 1. Move everything in Sent Mail → Trash
+        const selSent = await cmd(`SELECT ${imapQuote(boxes.sent)}`);
+        if (selSent.ok) {
+          let search = await cmd(`UID SEARCH ALL`);
+          let sentUids = search.ok ? parseSearchUids(search.raw) : [];
+
+          if (sentUids.length === 0 && retryIfEmpty && retryDelayMs > 0) {
+            await new Promise((r) => setTimeout(r, retryDelayMs));
+            await cmd(`NOOP`);
+            search = await cmd(`UID SEARCH ALL`);
+            sentUids = search.ok ? parseSearchUids(search.raw) : [];
+          }
+
+          if (sentUids.length > 0) {
+            await moveUidsToTrash(sentUids, boxes.trash);
+            purgedSent = sentUids.length;
+          }
+        }
+
+        // 2. Sweep All Mail for any archived sent copies FROM this Temperance account → Trash
+        //    (Does NOT touch incoming Google security notices or messages from other senders.)
+        const selAll = await cmd(`SELECT ${imapQuote(boxes.allMail)}`);
+        if (selAll.ok) {
+          const searchFrom = await cmd(`UID SEARCH FROM ${imapQuote(user)}`);
+          const allUids = searchFrom.ok ? parseSearchUids(searchFrom.raw) : [];
+          if (allUids.length > 0) {
+            await moveUidsToTrash(allUids, boxes.trash);
+            purgedAllMail = allUids.length;
+          }
+        }
+
+        // 3. Permanently expunge Trash so deleted messages cannot be read or recovered
+        const selTrash = await cmd(`SELECT ${imapQuote(boxes.trash)}`);
+        if (selTrash.ok) {
+          const searchTrash = await cmd(`UID SEARCH ALL`);
+          const trashUids = searchTrash.ok ? parseSearchUids(searchTrash.raw) : [];
+          if (trashUids.length > 0) {
+            for (let i = 0; i < trashUids.length; i += 200) {
+              const batch = trashUids.slice(i, i + 200).join(",");
+              await cmd(`UID STORE ${batch} +FLAGS.SILENT (\\Deleted)`);
+            }
+            await cmd(`EXPUNGE`);
+            purgedTrash = trashUids.length;
+          }
+        }
+
+        await cmd(`LOGOUT`).catch(() => {});
+        finish({ ok: true, purgedSent, purgedAllMail, purgedTrash });
+      } catch (err: any) {
+        finish({
+          ok: false,
+          purgedSent,
+          purgedAllMail,
+          purgedTrash,
+          error: err?.message || "IMAP sent-mail purge failed",
+        });
+      }
+    })();
+  });
+}
+
+async function send(
+  to: string,
+  subject: string,
+  html: string,
+  opts?: { deferCleanup?: boolean }
+) {
   if (!process.env.SMTP_EMAIL || !process.env.SMTP_PASSWORD) {
     console.error("SMTP not configured — skipping email to", to);
     return;
   }
   await transporter.sendMail({ from: FROM, to, subject, html });
+  if (!opts?.deferCleanup) {
+    const res = await purgeSentEmails({ delayMs: 2000, retryIfEmpty: true });
+    if (!res.ok) {
+      console.warn("Sent-mail auto-purge warning:", res.error);
+    }
+  }
 }
 
 // ── Email templates ─────────────────────────────────────────────────────────
@@ -245,6 +525,7 @@ export async function sendDailyReportEmail(
     reviewCount: number;
     circumventionCount: number;
     highlights: { title: string; summary: string; tier: "high" | "review" | "circumvention" }[];
+    deferCleanup?: boolean;
   }
 ) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://temperance-app.vercel.app";
@@ -309,7 +590,8 @@ export async function sendDailyReportEmail(
             : "You can add honest context notes to any item in the dashboard for your accountability partner."
         }
       </p>
-    `)
+    `),
+    { deferCleanup: opts.deferCleanup }
   );
 }
 
@@ -320,6 +602,7 @@ export async function sendImmediateAlertEmail(
     headline: string;
     detail: string;
     severity?: "high" | "info";
+    deferCleanup?: boolean;
   }
 ) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://temperance-app.vercel.app";
@@ -341,6 +624,7 @@ export async function sendImmediateAlertEmail(
           View Dashboard
         </a>
       </div>
-    `)
+    `),
+    { deferCleanup: opts.deferCleanup }
   );
 }

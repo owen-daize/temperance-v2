@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne } from "@/lib/db";
+import { purgeSentEmails } from "@/lib/email";
 import nodemailer from "nodemailer";
-import * as tls from "tls";
 
 /**
  * Email relay API — desktop app sends emails through the webapp's
@@ -111,92 +111,6 @@ async function isNotificationEnabled(email: string, prefKey: string | null): Pro
   return NOTIFICATION_DEFAULTS[prefKey] ?? true;
 }
 
-/**
- * Delete the most recent message from Gmail's Sent folder.
- * Runs async after sending — failures are logged but don't block the response.
- */
-/**
- * Delete the most recent message from Gmail's Sent folder using raw IMAP
- * commands over TLS. Avoids ImapFlow which has issues on Vercel serverless.
- */
-async function cleanupSentFolder() {
-  if (!process.env.SMTP_EMAIL || !process.env.SMTP_PASSWORD) return;
-
-  // Brief delay — Gmail needs a moment to file the message in Sent
-  await new Promise((r) => setTimeout(r, 2000));
-
-  const user = process.env.SMTP_EMAIL;
-  const pass = process.env.SMTP_PASSWORD;
-
-  return new Promise<void>((resolve) => {
-    let buf = "";
-    let dataResolve: (() => void) | null = null;
-
-    const socket = tls.connect(993, "imap.gmail.com", { servername: "imap.gmail.com" });
-    const timeout = setTimeout(() => { try { socket.destroy(); } catch {} resolve(); }, 15000);
-
-    socket.on("error", () => { clearTimeout(timeout); resolve(); });
-    socket.on("data", (chunk: Buffer) => {
-      buf += chunk.toString();
-      if (dataResolve) dataResolve();
-    });
-
-    function waitFor(pattern: RegExp): Promise<string> {
-      return new Promise((res) => {
-        const check = () => {
-          if (pattern.test(buf)) {
-            const snapshot = buf;
-            buf = "";
-            dataResolve = null;
-            res(snapshot);
-            return true;
-          }
-          return false;
-        };
-        if (check()) return;
-        dataResolve = () => { check() && (dataResolve = null); };
-      });
-    }
-
-    let tagN = 0;
-    function tag() { return `A${++tagN}`; }
-
-    function cmd(command: string): Promise<string> {
-      const t = tag();
-      socket.write(`${t} ${command}\r\n`);
-      return waitFor(new RegExp(`^${t} `, "m"));
-    }
-
-    (async () => {
-      try {
-        await waitFor(/^\* OK/m);
-
-        // Quote user and password to handle spaces/special chars
-        const loginResp = await cmd(`LOGIN "${user}" "${pass}"`);
-        if (/^A\d+ NO/m.test(loginResp)) { throw new Error("IMAP login failed"); }
-
-        await cmd(`SELECT "[Gmail]/Sent Mail"`);
-
-        const searchResp = await cmd(`SEARCH ALL`);
-        const m = searchResp.match(/\* SEARCH ([\d ]+)/);
-        if (m) {
-          const ids = m[1].trim().split(/\s+/);
-          // Flag ALL messages for deletion, not just the last one
-          await cmd(`STORE ${ids.join(",")} +FLAGS (\\Deleted)`);
-          await cmd(`EXPUNGE`);
-        }
-
-        await cmd(`LOGOUT`);
-      } catch {
-        // Best effort
-      }
-      clearTimeout(timeout);
-      try { socket.destroy(); } catch {}
-      resolve();
-    })();
-  });
-}
-
 export async function POST(req: NextRequest) {
   try {
     const { apiKey, to, subject, html, type } = await req.json();
@@ -253,12 +167,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, emailFailed: true, error: smtpErr.message || "SMTP error" });
     }
 
-    // Delete the sent email from Gmail's Sent folder before returning
+    // Permanently delete sent email from Gmail (Sent, All Mail, Trash) before returning
     // (must await — Vercel kills the function after response is sent)
-    try {
-      await cleanupSentFolder();
-    } catch (err) {
-      console.error("Sent folder cleanup failed:", err);
+    const purge = await purgeSentEmails({ delayMs: 2000, retryIfEmpty: true });
+    if (!purge.ok) {
+      console.error("Sent folder cleanup failed:", purge.error);
     }
 
     return NextResponse.json({ ok: true });
