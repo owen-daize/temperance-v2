@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -439,12 +440,95 @@ def run_watchdog_loop(data_dir: str | None = None) -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
+def ensure_app_menu_shortcut() -> None:
+    """
+    Ensure 'Temperance' appears in the OS application launcher / search menu
+    (Linux ~/.local/share/applications and Windows Start Menu Programs).
+    """
+    workdir = _repo_root()
+    data_dir = str(store.get_data_dir())
+    assets_dir = workdir / "desktop" / "assets"
+
+    if IS_WINDOWS:
+        try:
+            appdata = os.environ.get("APPDATA", "")
+            if not appdata:
+                return
+            lnk = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Temperance.lnk"
+            if lnk.exists():
+                return
+            pyw = _python_exe(windowless=True)
+            ico = assets_dir / "temperance.ico"
+            ps_cmd = (
+                "$ws = New-Object -ComObject WScript.Shell; "
+                f"$s = $ws.CreateShortcut('{str(lnk).replace(chr(39), chr(39)*2)}'); "
+                f"$s.TargetPath = '{pyw.replace(chr(39), chr(39)*2)}'; "
+                "$s.Arguments = '-m desktop.app_ui'; "
+                f"$s.WorkingDirectory = '{str(workdir).replace(chr(39), chr(39)*2)}'; "
+                + (f"$s.IconLocation = '{str(ico).replace(chr(39), chr(39)*2)}'; " if ico.exists() else "")
+                + "$s.Save()"
+            )
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True, timeout=10, creationflags=_NOWIN,
+            )
+        except Exception:
+            pass
+        return
+
+    # Linux: skip user shortcut only if a system-wide entry already exists
+    if Path("/usr/share/applications/temperance-v2.desktop").exists():
+        return
+    try:
+        apps_dir = Path.home() / ".local" / "share" / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        icon_val = "temperance"
+        png_src = assets_dir / "temperance-256.png"
+        svg_src = assets_dir / "temperance.svg"
+        if png_src.exists():
+            icon_dir = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps"
+            icon_dir.mkdir(parents=True, exist_ok=True)
+            dst = icon_dir / "temperance.png"
+            shutil.copy2(png_src, dst)
+            icon_val = str(dst)
+        if svg_src.exists():
+            svg_dir = Path.home() / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps"
+            svg_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(svg_src, svg_dir / "temperance.svg")
+
+        py = _python_exe(windowless=False)
+        entry = apps_dir / "temperance-v2.desktop"
+        entry.write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Temperance\n"
+            "GenericName=Accountability Logger\n"
+            "Comment=Daily AI Accountability Logger & Readiness Audit\n"
+            f"Path={workdir}\n"
+            f"Exec=env TEMPERANCE_V2_DATA_DIR={shlex.quote(data_dir)} {shlex.quote(py)} -m desktop.app_ui\n"
+            f"Icon={icon_val}\n"
+            "StartupWMClass=Temperance\n"
+            "Terminal=false\n"
+            "Categories=Utility;\n"
+            "Keywords=temperance;accountability;logger;\n",
+            encoding="utf-8",
+        )
+        entry.chmod(0o755)
+        subprocess.run(
+            ["update-desktop-database", str(apps_dir)],
+            capture_output=True, timeout=5,
+        )
+    except Exception:
+        pass
+
+
 def ensure_daemon_service_running() -> dict[str, Any]:
     """
     Idempotently install/enable autostart + auto-restart and ensure the
     background logger daemon is running right now.
     """
     store.init_db()
+    ensure_app_menu_shortcut()
 
     if IS_WINDOWS:
         return _install_windows_task()
